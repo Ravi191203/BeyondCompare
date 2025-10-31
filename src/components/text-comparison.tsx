@@ -1,10 +1,11 @@
 'use client';
 
-import React, { ChangeEvent, useRef, useState, useEffect, useCallback } from 'react';
+import React, { ChangeEvent, useRef, useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ArrowLeft, ArrowRight, Upload, Copy, Undo, Redo, Trash2, Download } from 'lucide-react';
 import { Textarea } from '@/components/ui/textarea';
+import { Input } from '@/components/ui/input';
 
 type DiffLine = {
   type: 'added' | 'deleted' | 'unchanged' | 'modified';
@@ -257,16 +258,21 @@ export default function TextComparison() {
             <div className="flex justify-between items-center flex-wrap gap-2">
                  <Button variant="outline" onClick={() => fileAInputRef.current?.click()}>
                     <Upload className="mr-2 h-4 w-4" />
-                    Upload File A
+                    Upload
                 </Button>
+                <Input
+                    type="text"
+                    value={fileAName}
+                    onChange={(e) => setFileAName(e.target.value)}
+                    className="w-auto flex-1 min-w-0"
+                    aria-label="File A name"
+                />
                 <div className="flex gap-2">
-                    <Button variant="ghost" size="sm" onClick={() => handleFullCopy('left')}>
-                        <Copy className="mr-2 h-4 w-4" />
-                        Copy from right
+                    <Button variant="ghost" size="icon" onClick={() => handleFullCopy('left')} title="Copy all from right">
+                        <Copy className="h-4 w-4" />
                     </Button>
-                    <Button variant="outline" size="sm" onClick={() => handleSave(fileA, fileAName)}>
-                        <Download className="mr-2 h-4 w-4" />
-                        Save File
+                    <Button variant="outline" size="icon" onClick={() => handleSave(fileA, fileAName)} title="Save file A">
+                        <Download className="h-4 w-4" />
                     </Button>
                 </div>
             </div>
@@ -282,16 +288,21 @@ export default function TextComparison() {
              <div className="flex justify-between items-center flex-wrap gap-2">
                 <Button variant="outline" onClick={() => fileBInputRef.current?.click()}>
                     <Upload className="mr-2 h-4 w-4" />
-                    Upload File B
+                    Upload
                 </Button>
+                <Input
+                    type="text"
+                    value={fileBName}
+                    onChange={(e) => setFileBName(e.target.value)}
+                    className="w-auto flex-1 min-w-0"
+                    aria-label="File B name"
+                />
                  <div className="flex gap-2">
-                    <Button variant="ghost" size="sm" onClick={() => handleFullCopy('right')}>
-                        <Copy className="mr-2 h-4 w-4" />
-                        Copy from left
+                    <Button variant="ghost" size="icon" onClick={() => handleFullCopy('right')} title="Copy all from left">
+                        <Copy className="h-4 w-4" />
                     </Button>
-                     <Button variant="outline" size="sm" onClick={() => handleSave(fileB, fileBName)}>
-                        <Download className="mr-2 h-4 w-4" />
-                        Save File
+                     <Button variant="outline" size="icon" onClick={() => handleSave(fileB, fileBName)} title="Save file B">
+                        <Download className="h-4 w-4" />
                     </Button>
                 </div>
             </div>
