@@ -3,7 +3,8 @@
 import React, { ChangeEvent, useRef, useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { ArrowLeft, ArrowRight, Upload } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Upload, Copy } from 'lucide-react';
+import { Textarea } from '@/components/ui/textarea';
 
 type DiffLine = {
   type: 'added' | 'deleted' | 'unchanged' | 'modified';
@@ -110,13 +111,27 @@ export default function TextComparison() {
     }
   };
   
-  const handleCopy = (line: DiffLine, direction: 'left' | 'right') => {
-    if (direction === 'left') { // copy right to left
-        setFileA(fileA.replace(line.leftText ?? '', line.rightText ?? ''));
-    } else { // copy left to right
-        setFileB(fileB.replace(line.rightText ?? '', line.leftText ?? ''));
+  const handleLineCopy = (line: DiffLine, direction: 'left' | 'right') => {
+    const linesA = fileA.split('\n');
+    const linesB = fileB.split('\n');
+
+    if (direction === 'left' && line.leftNum !== undefined) { // copy right to left
+        linesA[line.leftNum - 1] = line.rightText ?? '';
+        setFileA(linesA.join('\n'));
+    } else if (direction === 'right' && line.rightNum !== undefined) { // copy left to right
+        linesB[line.rightNum - 1] = line.leftText ?? '';
+        setFileB(linesB.join('\n'));
     }
   }
+
+  const handleFullCopy = (direction: 'left' | 'right') => {
+    if (direction === 'left') {
+        setFileA(fileB);
+    } else {
+        setFileB(fileA);
+    }
+  }
+
 
   useEffect(() => {
     const linesA = fileA.split('\n');
@@ -136,67 +151,88 @@ export default function TextComparison() {
       </CardHeader>
       <CardContent>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
-          <input type="file" ref={fileAInputRef} style={{display: 'none'}} onChange={handleFileAUpload} />
-          <Button variant="outline" onClick={() => fileAInputRef.current?.click()}>
-            <Upload className="mr-2 h-4 w-4" />
-            Upload File A
-          </Button>
-          <input type="file" ref={fileBInputRef} style={{display: 'none'}} onChange={handleFileBUpload} />
-          <Button variant="outline" onClick={() => fileBInputRef.current?.click()}>
-            <Upload className="mr-2 h-4 w-4" />
-            Upload File B
-          </Button>
+          <div className="flex flex-col gap-2">
+            <input type="file" ref={fileAInputRef} style={{display: 'none'}} onChange={handleFileAUpload} />
+            <div className="flex justify-between items-center">
+                 <Button variant="outline" onClick={() => fileAInputRef.current?.click()}>
+                    <Upload className="mr-2 h-4 w-4" />
+                    Upload File A
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => handleFullCopy('left')}>
+                    <Copy className="mr-2 h-4 w-4" />
+                    Copy all from right
+                </Button>
+            </div>
+            <Textarea
+              value={fileA}
+              onChange={(e) => setFileA(e.target.value)}
+              className="border rounded-md p-4 bg-muted/20 h-48 font-mono text-sm"
+              aria-label="File A content"
+            />
+          </div>
+          <div className="flex flex-col gap-2">
+            <input type="file" ref={fileBInputRef} style={{display: 'none'}} onChange={handleFileBUpload} />
+             <div className="flex justify-between items-center">
+                <Button variant="outline" onClick={() => fileBInputRef.current?.click()}>
+                    <Upload className="mr-2 h-4 w-4" />
+                    Upload File B
+                </Button>
+                 <Button variant="ghost" size="sm" onClick={() => handleFullCopy('right')}>
+                    <Copy className="mr-2 h-4 w-4" />
+                    Copy all from left
+                </Button>
+            </div>
+             <Textarea
+              value={fileB}
+              onChange={(e) => setFileB(e.target.value)}
+              className="border rounded-md p-4 bg-muted/20 h-48 font-mono text-sm"
+              aria-label="File B content"
+            />
+          </div>
         </div>
          <div className="flex justify-center gap-2 mb-6">
             <Button variant={filter === 'all' ? 'default' : 'outline'} onClick={() => setFilter('all')}>All</Button>
             <Button variant={filter === 'diff' ? 'default' : 'outline'} onClick={() => setFilter('diff')}>Diff</Button>
         </div>
-        <div className="grid grid-cols-[auto,1fr,auto,1fr] border rounded-lg overflow-hidden font-mono text-sm group/diff">
-          <div className="sticky top-0 bg-muted/50 p-2 border-b font-semibold col-span-2 text-center">File A</div>
-          <div className="sticky top-0 bg-muted/50 p-2 border-b font-semibold col-span-2 text-center border-l">File B</div>
+        <div className="grid grid-cols-[1fr_auto_1fr] border rounded-lg overflow-hidden font-mono text-sm">
+          <div className="sticky top-0 bg-muted/50 p-2 border-b font-semibold text-center">File A</div>
+          <div className="sticky top-0 bg-muted/50 p-2 border-b border-l"></div>
+          <div className="sticky top-0 bg-muted/50 p-2 border-b font-semibold text-center border-l">File B</div>
           
           {filteredDiffs.map((line, index) => (
             <React.Fragment key={index}>
-              {/* Line numbers for File A */}
-              <div className={`bg-muted/20 select-none text-muted-foreground text-right border-r relative ${line.type === 'added' ? '' : line.type === 'deleted' || line.type === 'modified' ? 'bg-destructive/10' : ''}`}>
-                <div className="px-2 min-h-[1.75rem] flex items-center justify-end">
-                  {line.type !== 'added' ? line.leftNum : ''}
-                </div>
-                 {line.type === 'modified' && (
-                     <div className="absolute top-1/2 -translate-y-1/2 right-full mr-1 opacity-0 group-hover/diff:opacity-100">
-                        <Button size="icon" variant="ghost" className="h-5 w-5" onClick={() => handleCopy(line, 'left')}>
+              {/* File A side */}
+              <div className={`grid grid-cols-[auto_1fr] group/left ${line.type === 'added' ? '' : line.type === 'deleted' || line.type === 'modified' ? 'bg-destructive/10' : 'bg-background'}`}>
+                  <div className="px-2 min-h-[1.75rem] flex items-center justify-end select-none text-muted-foreground text-right border-r">
+                    {line.type !== 'added' ? line.leftNum : ''}
+                  </div>
+                  <div className="px-2 min-h-[1.75rem] flex items-center">
+                    <pre className="whitespace-pre-wrap">{line.type !== 'added' ? line.leftText ?? line.text : ''}</pre>
+                  </div>
+              </div>
+
+              {/* Gutter with copy buttons */}
+               <div className="bg-muted/20 border-l relative flex items-center justify-center">
+                {line.type === 'modified' && (
+                    <div className="flex flex-col gap-1 opacity-0 group-hover/left:opacity-100 group-hover/right:opacity-100 transition-opacity">
+                         <Button size="icon" variant="ghost" className="h-5 w-5" onClick={() => handleLineCopy(line, 'left')}>
                            <ArrowLeft className="h-3 w-3" />
                         </Button>
-                    </div>
-                )}
-              </div>
-
-              {/* Content for File A */}
-              <div className={`${line.type === 'added' ? '' : line.type === 'deleted' || line.type === 'modified' ? 'bg-destructive/10' : 'bg-background'}`}>
-                <div className="px-2 min-h-[1.75rem] flex items-center">
-                  <pre className="whitespace-pre-wrap">{line.type !== 'added' ? line.leftText ?? line.text : ''}</pre>
-                </div>
-              </div>
-
-              {/* Line numbers for File B */}
-              <div className={`bg-muted/20 select-none text-muted-foreground text-right border-x relative ${line.type === 'deleted' ? '' : line.type === 'added' || line.type === 'modified' ? 'bg-accent/10' : ''}`}>
-                <div className="px-2 min-h-[1.75rem] flex items-center justify-end">
-                  {line.type !== 'deleted' ? line.rightNum : ''}
-                </div>
-                 {line.type === 'modified' && (
-                    <div className="absolute top-1/2 -translate-y-1/2 left-full ml-1 opacity-0 group-hover/diff:opacity-100">
-                        <Button size="icon" variant="ghost" className="h-5 w-5" onClick={() => handleCopy(line, 'right')}>
+                        <Button size="icon" variant="ghost" className="h-5 w-5" onClick={() => handleLineCopy(line, 'right')}>
                            <ArrowRight className="h-3 w-3" />
                         </Button>
                     </div>
                 )}
-              </div>
+               </div>
 
-              {/* Content for File B */}
-              <div className={`${line.type === 'deleted' ? '' : line.type === 'added' || line.type === 'modified' ? 'bg-accent/10' : 'bg-background'}`}>
-                <div className="px-2 min-h-[1.75rem] flex items-center">
-                  <pre className="whitespace-pre-wrap">{line.type !== 'deleted' ? line.rightText ?? line.text : ''}</pre>
-                </div>
+              {/* File B side */}
+              <div className={`grid grid-cols-[auto_1fr] group/right border-l ${line.type === 'deleted' ? '' : line.type === 'added' || line.type === 'modified' ? 'bg-accent/10' : 'bg-background'}`}>
+                 <div className="px-2 min-h-[1.75rem] flex items-center justify-end select-none text-muted-foreground text-right border-r">
+                    {line.type !== 'deleted' ? line.rightNum : ''}
+                  </div>
+                  <div className="px-2 min-h-[1.75rem] flex items-center">
+                     <pre className="whitespace-pre-wrap">{line.type !== 'deleted' ? line.rightText ?? line.text : ''}</pre>
+                  </div>
               </div>
             </React.Fragment>
           ))}
