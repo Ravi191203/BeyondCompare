@@ -10,6 +10,8 @@ import { Folder, FileText, GitMerge } from 'lucide-react';
 
 export default function Home() {
   const [activeTab, setActiveTab] = useState('folder-comparison');
+  // This state is no longer used to pass data, but keeps the ability
+  // for folder-comparison to trigger a tab switch if needed in the future.
   const [fileToCompare, setFileToCompare] = useState<{ fileA: File | null; fileB: File | null } | null>(null);
 
   const handleCompareFile = (fileA: File | null, fileB: File | null) => {
