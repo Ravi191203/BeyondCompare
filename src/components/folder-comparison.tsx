@@ -68,18 +68,19 @@ export default function FolderComparison() {
   ) => {
     const files = e.target.files;
     if (files && files.length > 0) {
-      setter(Array.from(files));
+      const fileArray = Array.from(files);
+      setter(fileArray);
       const firstFile = files[0];
       if (firstFile.webkitRelativePath) {
         nameSetter(firstFile.webkitRelativePath.split('/')[0]);
       } else {
         nameSetter(files.length > 1 ? 'multiple-files' : firstFile.name);
       }
+      compareFolders(
+        setter === setFolderA ? fileArray : folderA,
+        setter === setFolderB ? fileArray : folderB
+      );
     }
-    compareFolders(
-      setter === setFolderA ? Array.from(files || []) : folderA,
-      setter === setFolderB ? Array.from(files || []) : folderB
-    );
   };
 
   const compareFolders = async (filesA: File[], filesB: File[]) => {
@@ -97,16 +98,14 @@ export default function FolderComparison() {
         const fileA = fileMapA.get(name)!;
         const fileB = fileMapB.get(name)!;
 
-        if (fileA.size !== fileB.size || fileA.type !== fileB.type) {
-           newComparison.push({ name, status: 'modified' });
+        // Always compare content for files present in both folders
+        const contentA = await fileA.text();
+        const contentB = await fileB.text();
+
+        if (contentA !== contentB) {
+          newComparison.push({ name, status: 'modified' });
         } else {
-          const contentA = await fileA.text();
-          const contentB = await fileB.text();
-          if (contentA !== contentB) {
-            newComparison.push({ name, status: 'modified' });
-          } else {
-            newComparison.push({ name, status: 'unchanged' });
-          }
+          newComparison.push({ name, status: 'unchanged' });
         }
       } else if (inA) {
         newComparison.push({ name, status: 'deleted' });
@@ -115,7 +114,7 @@ export default function FolderComparison() {
       }
     }
 
-    setComparison(newComparison);
+    setComparison(newComparison.sort((a,b) => a.name.localeCompare(b.name)));
   };
 
   return (
