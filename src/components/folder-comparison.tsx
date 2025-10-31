@@ -1,18 +1,16 @@
+'use client';
+
+import { ChangeEvent, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Upload, File, FilePlus, FileMinus } from 'lucide-react';
+import { Upload, File, FilePlus, FileMinus, FileDiff } from 'lucide-react';
 
-const folder1 = [
-  { name: 'index.html', status: 'unchanged' },
-  { name: 'styles/main.css', status: 'unchanged' },
-  { name: 'README.md', status: 'deleted' },
-];
+type FileStatus = 'added' | 'deleted' | 'modified' | 'unchanged';
 
-const folder2 = [
-  { name: 'index.html', status: 'unchanged' },
-  { name: 'styles/main.css', status: 'unchanged' },
-  { name: 'scripts/utils.js', status: 'added' },
-];
+type FileEntry = {
+  name: string;
+  status: FileStatus;
+};
 
 const FileIcon = ({ status }: { status: string }) => {
   switch (status) {
@@ -20,12 +18,14 @@ const FileIcon = ({ status }: { status: string }) => {
       return <FilePlus className="h-5 w-5 text-accent" />;
     case 'deleted':
       return <FileMinus className="h-5 w-5 text-destructive" />;
+    case 'modified':
+      return <FileDiff className="h-5 w-5 text-blue-500" />;
     default:
       return <File className="h-5 w-5 text-muted-foreground" />;
   }
 };
 
-const FileItem = ({ name, status }: { name: string; status: string }) => {
+const FileItem = ({ name, status }: { name: string; status: FileStatus }) => {
   let bgClass = '';
   let textClass = '';
   switch (status) {
@@ -35,6 +35,9 @@ const FileItem = ({ name, status }: { name: string; status: string }) => {
     case 'deleted':
       bgClass = 'bg-destructive/10';
       textClass = 'line-through opacity-70';
+      break;
+    case 'modified':
+      bgClass = 'bg-blue-500/10';
       break;
     default:
       bgClass = '';
@@ -49,6 +52,72 @@ const FileItem = ({ name, status }: { name: string; status: string }) => {
 };
 
 export default function FolderComparison() {
+  const [folderA, setFolderA] = useState<File[]>([]);
+  const [folderB, setFolderB] = useState<File[]>([]);
+  const [comparison, setComparison] = useState<FileEntry[]>([]);
+  const [folderAName, setFolderAName] = useState('folder-a');
+  const [folderBName, setFolderBName] = useState('folder-b');
+
+  const fileInputARef = useRef<HTMLInputElement>(null);
+  const fileInputBRef = useRef<HTMLInputElement>(null);
+
+  const handleFileUpload = (
+    e: ChangeEvent<HTMLInputElement>,
+    setter: React.Dispatch<React.SetStateAction<File[]>>,
+    nameSetter: React.Dispatch<React.SetStateAction<string>>
+  ) => {
+    const files = e.target.files;
+    if (files && files.length > 0) {
+      setter(Array.from(files));
+      const firstFile = files[0];
+      if (firstFile.webkitRelativePath) {
+        nameSetter(firstFile.webkitRelativePath.split('/')[0]);
+      } else {
+        nameSetter(files.length > 1 ? 'multiple-files' : firstFile.name);
+      }
+    }
+    compareFolders(
+      setter === setFolderA ? Array.from(files || []) : folderA,
+      setter === setFolderB ? Array.from(files || []) : folderB
+    );
+  };
+
+  const compareFolders = async (filesA: File[], filesB: File[]) => {
+    const fileMapA = new Map(filesA.map((f) => [f.name, f]));
+    const fileMapB = new Map(filesB.map((f) => [f.name, f]));
+    const allFileNames = new Set([...fileMapA.keys(), ...fileMapB.keys()]);
+
+    const newComparison: FileEntry[] = [];
+
+    for (const name of allFileNames) {
+      const inA = fileMapA.has(name);
+      const inB = fileMapB.has(name);
+
+      if (inA && inB) {
+        const fileA = fileMapA.get(name)!;
+        const fileB = fileMapB.get(name)!;
+
+        if (fileA.size !== fileB.size || fileA.type !== fileB.type) {
+           newComparison.push({ name, status: 'modified' });
+        } else {
+          const contentA = await fileA.text();
+          const contentB = await fileB.text();
+          if (contentA !== contentB) {
+            newComparison.push({ name, status: 'modified' });
+          } else {
+            newComparison.push({ name, status: 'unchanged' });
+          }
+        }
+      } else if (inA) {
+        newComparison.push({ name, status: 'deleted' });
+      } else {
+        newComparison.push({ name, status: 'added' });
+      }
+    }
+
+    setComparison(newComparison);
+  };
+
   return (
     <Card>
       <CardHeader>
@@ -57,34 +126,58 @@ export default function FolderComparison() {
       <CardContent>
         <div className="grid md:grid-cols-2 gap-8">
           <div className="flex flex-col gap-4">
-            <Button variant="outline">
+            <input
+              type="file"
+              ref={fileInputARef}
+              multiple
+              // @ts-ignore
+              webkitdirectory="true"
+              directory="true"
+              style={{ display: 'none' }}
+              onChange={(e) => handleFileUpload(e, setFolderA, setFolderAName)}
+            />
+            <Button variant="outline" onClick={() => fileInputARef.current?.click()}>
               <Upload className="mr-2 h-4 w-4" />
               Upload Folder A
             </Button>
             <Card className="flex-1 bg-muted/20">
               <CardHeader>
-                <CardTitle className="text-lg font-medium">folder-a</CardTitle>
+                <CardTitle className="text-lg font-medium">{folderAName}</CardTitle>
               </CardHeader>
               <CardContent className="space-y-2 font-mono text-sm">
-                {folder1.map((file) => (
-                  <FileItem key={file.name} {...file} />
-                ))}
+                {comparison
+                  .filter((f) => f.status !== 'added')
+                  .map((file) => (
+                    <FileItem key={file.name + '-a'} {...file} />
+                  ))}
               </CardContent>
             </Card>
           </div>
           <div className="flex flex-col gap-4">
-            <Button variant="outline">
+             <input
+              type="file"
+              ref={fileInputBRef}
+              multiple
+              // @ts-ignore
+              webkitdirectory="true"
+              directory="true"
+              style={{ display: 'none' }}
+              onChange={(e) => handleFileUpload(e, setFolderB, setFolderBName)}
+            />
+            <Button variant="outline" onClick={() => fileInputBRef.current?.click()}>
               <Upload className="mr-2 h-4 w-4" />
               Upload Folder B
             </Button>
             <Card className="flex-1 bg-muted/20">
               <CardHeader>
-                <CardTitle className="text-lg font-medium">folder-b</CardTitle>
+                <CardTitle className="text-lg font-medium">{folderBName}</CardTitle>
               </CardHeader>
               <CardContent className="space-y-2 font-mono text-sm">
-                {folder2.map((file) => (
-                  <FileItem key={file.name} {...file} />
-                ))}
+                 {comparison
+                  .filter((f) => f.status !== 'deleted')
+                  .map((file) => (
+                    <FileItem key={file.name + '-b'} {...file} />
+                  ))}
               </CardContent>
             </Card>
           </div>

@@ -1,23 +1,117 @@
+'use client';
+
+import { ChangeEvent, useRef, useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Upload } from 'lucide-react';
 
-const createDiff = () => [
-  { type: 'modified', left: 'const express = require("express");', right: 'import express from "express";', leftNum: 1, rightNum: 1 },
-  { type: 'unchanged', text: 'const app = express();', leftNum: 2, rightNum: 2 },
-  { type: 'modified', left: 'const port = 3000;', right: 'const port = process.env.PORT || 3001;', leftNum: 3, rightNum: 3 },
-  { type: 'unchanged', text: '', leftNum: 4, rightNum: 4 },
-  { type: 'unchanged', text: 'app.get("/", (req, res) => {', leftNum: 5, rightNum: 5 },
-  { type: 'modified', left: '  res.send("Hello, World!");', right: '  res.json({ message: "Hello, World!" });', leftNum: 6, rightNum: 6 },
-  { type: 'unchanged', text: '});', leftNum: 7, rightNum: 7 },
-  { type: 'unchanged', text: '', leftNum: 8, rightNum: 8 },
-  { type: 'unchanged', text: 'app.listen(port, () => {', leftNum: 9, rightNum: 9 },
-  { type: 'modified', left: '  console.log(`Server listening on port ${port}`);', right: '  console.log(`Server running on port ${port}`);', leftNum: 10, rightNum: 10 },
-  { type: 'unchanged', text: '});', leftNum: 11, rightNum: 11 },
-];
+type DiffLine = {
+  type: 'added' | 'deleted' | 'unchanged';
+  text: string;
+  leftNum?: number;
+  rightNum?: number;
+};
+
+const diff = (a: string[], b: string[]): DiffLine[] => {
+  const matrix = Array(a.length + 1)
+    .fill(0)
+    .map(() => Array(b.length + 1).fill(0));
+
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      if (a[i - 1] === b[j - 1]) {
+        matrix[i][j] = matrix[i - 1][j - 1] + 1;
+      } else {
+        matrix[i][j] = Math.max(matrix[i - 1][j], matrix[i][j - 1]);
+      }
+    }
+  }
+
+  const result: DiffLine[] = [];
+  let i = a.length;
+  let j = b.length;
+  let leftNum = a.length;
+  let rightNum = b.length;
+
+  while (i > 0 || j > 0) {
+    if (i > 0 && j > 0 && a[i - 1] === b[j - 1]) {
+      result.unshift({ type: 'unchanged', text: a[i - 1], leftNum: leftNum--, rightNum: rightNum-- });
+      i--;
+      j--;
+    } else if (j > 0 && (i === 0 || matrix[i][j - 1] >= matrix[i - 1][j])) {
+      result.unshift({ type: 'added', text: b[j - 1], rightNum: rightNum-- });
+      j--;
+    } else if (i > 0 && (j === 0 || matrix[i][j - 1] < matrix[i - 1][j])) {
+      result.unshift({ type: 'deleted', text: a[i - 1], leftNum: leftNum-- });
+      i--;
+    }
+  }
+
+  // Combine consecutive added/deleted lines for side-by-side view
+  const finalDiff: DiffLine[] = [];
+  let buffer: DiffLine[] = [];
+
+  const flushBuffer = () => {
+    if (buffer.length > 0) {
+        const leftLines = buffer.filter(l => l.type === 'deleted');
+        const rightLines = buffer.filter(l => l.type === 'added');
+        const maxLines = Math.max(leftLines.length, rightLines.length);
+
+        for (let k = 0; k < maxLines; k++) {
+            finalDiff.push({
+                type: 'modified',
+                left: leftLines[k]?.text ?? '',
+                right: rightLines[k]?.text ?? '',
+                leftNum: leftLines[k]?.leftNum,
+                rightNum: rightLines[k]?.rightNum,
+            } as any);
+        }
+        buffer = [];
+    }
+  };
+
+  for (const line of result) {
+      if (line.type === 'unchanged') {
+          flushBuffer();
+          finalDiff.push(line);
+      } else {
+          buffer.push(line);
+      }
+  }
+  flushBuffer();
+
+  return finalDiff;
+};
 
 export default function TextComparison() {
-  const diffs = createDiff();
+  const [fileA, setFileA] = useState('// Upload or paste File A');
+  const [fileB, setFileB] = useState('// Upload or paste File B');
+  const [diffs, setDiffs] = useState<DiffLine[]>([]);
+
+  const fileAInputRef = useRef<HTMLInputElement>(null);
+  const fileBInputRef = useRef<HTMLInputElement>(null);
+
+  const handleFileAUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      const text = await file.text();
+      setFileA(text);
+    }
+  };
+
+  const handleFileBUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      const text = await file.text();
+      setFileB(text);
+    }
+  };
+
+  useEffect(() => {
+    const linesA = fileA.split('\n');
+    const linesB = fileB.split('\n');
+    setDiffs(diff(linesA, linesB));
+  }, [fileA, fileB]);
 
   return (
     <Card>
@@ -26,54 +120,52 @@ export default function TextComparison() {
       </CardHeader>
       <CardContent>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
-          <Button variant="outline">
+          <input type="file" ref={fileAInputRef} style={{display: 'none'}} onChange={handleFileAUpload} />
+          <Button variant="outline" onClick={() => fileAInputRef.current?.click()}>
             <Upload className="mr-2 h-4 w-4" />
             Upload File A
           </Button>
-          <Button variant="outline">
+          <input type="file" ref={fileBInputRef} style={{display: 'none'}} onChange={handleFileBUpload} />
+          <Button variant="outline" onClick={() => fileBInputRef.current?.click()}>
             <Upload className="mr-2 h-4 w-4" />
             Upload File B
           </Button>
         </div>
         <div className="grid grid-cols-[auto,1fr,auto,1fr] border rounded-lg overflow-hidden font-mono text-sm">
-            <div className="sticky top-0 bg-muted/50 p-2 border-b font-semibold col-span-2 text-center">File A</div>
-            <div className="sticky top-0 bg-muted/50 p-2 border-b font-semibold col-span-2 text-center border-l">File B</div>
-            
-            {/* Line numbers for File A */}
-            <div className="bg-muted/20 select-none text-muted-foreground text-right border-r">
-              {diffs.map((line, index) => (
-                <div key={`ln-a-${index}`} className={`px-2 min-h-[1.75rem] flex items-center justify-end ${line.type === 'modified' ? 'bg-destructive/10' : ''}`}>
-                  {line.leftNum}
+          <div className="sticky top-0 bg-muted/50 p-2 border-b font-semibold col-span-2 text-center">File A</div>
+          <div className="sticky top-0 bg-muted/50 p-2 border-b font-semibold col-span-2 text-center border-l">File B</div>
+          
+          {diffs.map((line, index) => (
+            <React.Fragment key={index}>
+              {/* Line numbers for File A */}
+              <div className={`bg-muted/20 select-none text-muted-foreground text-right border-r ${line.type === 'added' ? '' : line.type === 'deleted' || line.type === 'modified' ? 'bg-destructive/10' : ''}`}>
+                <div className="px-2 min-h-[1.75rem] flex items-center justify-end">
+                  {line.type !== 'added' ? line.leftNum : ''}
                 </div>
-              ))}
-            </div>
+              </div>
 
-            {/* Content for File A */}
-            <div className="bg-background">
-              {diffs.map((line, index) => (
-                <div key={`text-a-${index}`} className={`px-2 min-h-[1.75rem] flex items-center ${line.type === 'modified' ? 'bg-destructive/10' : ''}`}>
-                  <pre className="whitespace-pre-wrap">{line.type === 'modified' ? line.left : line.text}</pre>
+              {/* Content for File A */}
+              <div className={`${line.type === 'added' ? '' : line.type === 'deleted' || line.type === 'modified' ? 'bg-destructive/10' : 'bg-background'}`}>
+                <div className="px-2 min-h-[1.75rem] flex items-center">
+                  <pre className="whitespace-pre-wrap">{line.type !== 'added' ? (line as any).left ?? line.text : ''}</pre>
                 </div>
-              ))}
-            </div>
+              </div>
 
-            {/* Line numbers for File B */}
-            <div className="bg-muted/20 select-none text-muted-foreground text-right border-x">
-              {diffs.map((line, index) => (
-                <div key={`ln-b-${index}`} className={`px-2 min-h-[1.75rem] flex items-center justify-end ${line.type === 'modified' ? 'bg-accent/10' : ''}`}>
-                  {line.rightNum}
+              {/* Line numbers for File B */}
+              <div className={`bg-muted/20 select-none text-muted-foreground text-right border-x ${line.type === 'deleted' ? '' : line.type === 'added' || line.type === 'modified' ? 'bg-accent/10' : ''}`}>
+                <div className="px-2 min-h-[1.75rem] flex items-center justify-end">
+                  {line.type !== 'deleted' ? line.rightNum : ''}
                 </div>
-              ))}
-            </div>
+              </div>
 
-            {/* Content for File B */}
-            <div className="bg-background">
-              {diffs.map((line, index) => (
-                <div key={`text-b-${index}`} className={`px-2 min-h-[1.75rem] flex items-center ${line.type === 'modified' ? 'bg-accent/10' : ''}`}>
-                  <pre className="whitespace-pre-wrap">{line.type === 'modified' ? line.right : line.text}</pre>
+              {/* Content for File B */}
+              <div className={`${line.type === 'deleted' ? '' : line.type === 'added' || line.type === 'modified' ? 'bg-accent/10' : 'bg-background'}`}>
+                <div className="px-2 min-h-[1.75rem] flex items-center">
+                  <pre className="whitespace-pre-wrap">{line.type !== 'deleted' ? (line as any).right ?? line.text : ''}</pre>
                 </div>
-              ))}
-            </div>
+              </div>
+            </React.Fragment>
+          ))}
         </div>
       </CardContent>
     </Card>
