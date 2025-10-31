@@ -89,8 +89,8 @@ const buildFileTree = (files: File[], status: FileStatus): TreeNode => {
     parts.forEach((part, index) => {
       let childNode = currentNode.children?.find(child => child.name === part);
 
+      const isLastPart = index === parts.length - 1;
       if (!childNode) {
-        const isLastPart = index === parts.length - 1;
         childNode = {
           name: part,
           path: parts.slice(0, index + 1).join('/'),
@@ -102,7 +102,7 @@ const buildFileTree = (files: File[], status: FileStatus): TreeNode => {
         currentNode.children?.push(childNode);
       }
       
-      if (childNode.type === 'folder'){
+      if (childNode.type === 'folder' && !isLastPart){
         currentNode = childNode;
       }
     });
@@ -301,8 +301,6 @@ export default function FolderComparison({ onCompareFile }: { onCompareFile: (fi
     const loadFolders = async () => {
         try {
             const storedA = sessionStorage.getItem('folderComparisonA');
-            const storedB = sessionStorage.getItem('folderComparisonB');
-    
             if(storedA) {
                 const parsedA: StorableFile[] = JSON.parse(storedA);
                 const filesA = parsedA.map(storableToFile);
@@ -310,6 +308,7 @@ export default function FolderComparison({ onCompareFile }: { onCompareFile: (fi
                 if (filesA.length > 0) setFolderAName(sessionStorage.getItem('folderComparisonAName') || 'folder-a');
             }
     
+            const storedB = sessionStorage.getItem('folderComparisonB');
             if(storedB) {
                 const parsedB: StorableFile[] = JSON.parse(storedB);
                 const filesB = parsedB.map(storableToFile);
