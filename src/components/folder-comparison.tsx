@@ -1,9 +1,9 @@
 'use client';
 
-import { ChangeEvent, useRef, useState } from 'react';
+import { ChangeEvent, useRef, useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Upload, File, FilePlus, FileMinus, FileDiff, ArrowLeft, ArrowRight, Copy } from 'lucide-react';
+import { Upload, File, FilePlus, FileMinus, FileDiff, ArrowLeft, ArrowRight, Trash2 } from 'lucide-react';
 
 type FileStatus = 'added' | 'deleted' | 'modified' | 'unchanged';
 
@@ -11,6 +11,44 @@ type FileEntry = {
   name: string;
   status: FileStatus;
 };
+
+// A simplified representation of a file that is JSON-serializable
+type StorableFile = {
+    name: string;
+    content: string; // base64 encoded
+    type: string;
+    lastModified: number;
+}
+
+const fileToStorable = async (file: File): Promise<StorableFile> => {
+    const reader = new FileReader();
+    return new Promise((resolve, reject) => {
+        reader.onload = (event) => {
+            const result = event.target?.result as string;
+            // result is data:...,base64,..... - we want only the base64 part
+            const content = result.substring(result.indexOf(',') + 1);
+            resolve({
+                name: file.name,
+                content: content,
+                type: file.type,
+                lastModified: file.lastModified,
+            });
+        };
+        reader.onerror = (error) => reject(error);
+        reader.readAsDataURL(file);
+    });
+}
+
+const storableToFile = (storable: StorableFile): File => {
+    const byteString = atob(storable.content);
+    const ab = new ArrayBuffer(byteString.length);
+    const ia = new Uint8Array(ab);
+    for (let i = 0; i < byteString.length; i++) {
+        ia[i] = byteString.charCodeAt(i);
+    }
+    const blob = new Blob([ab], { type: storable.type });
+    return new File([blob], storable.name, { lastModified: storable.lastModified });
+}
 
 const isTextFile = (file: File) => {
   return file.type.startsWith('text/') || file.type === 'application/json' || file.type === 'application/xml';
@@ -95,9 +133,56 @@ export default function FolderComparison() {
   const [folderBName, setFolderBName] = useState('folder-b');
   const [filter, setFilter] = useState<'all' | 'diff'>('all');
 
-
   const fileInputARef = useRef<HTMLInputElement>(null);
   const fileInputBRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    try {
+        const storedA = sessionStorage.getItem('folderComparisonA');
+        const storedB = sessionStorage.getItem('folderComparisonB');
+
+        if(storedA) {
+            const parsedA: StorableFile[] = JSON.parse(storedA);
+            const filesA = parsedA.map(storableToFile);
+            setFolderA(filesA);
+            if (filesA.length > 0) setFolderAName(sessionStorage.getItem('folderComparisonAName') || 'folder-a');
+        }
+
+        if(storedB) {
+            const parsedB: StorableFile[] = JSON.parse(storedB);
+            const filesB = parsedB.map(storableToFile);
+            setFolderB(filesB);
+            if (filesB.length > 0) setFolderBName(sessionStorage.getItem('folderComparisonBName') || 'folder-b');
+        }
+    } catch (error) {
+        console.error("Failed to load files from session storage:", error);
+        sessionStorage.removeItem('folderComparisonA');
+        sessionStorage.removeItem('folderComparisonB');
+        sessionStorage.removeItem('folderComparisonAName');
+        sessionStorage.removeItem('folderComparisonBName');
+    }
+  }, []);
+
+  useEffect(() => {
+    compareFolders(folderA, folderB);
+    
+    const saveFolders = async () => {
+        try {
+            const storableA = await Promise.all(folderA.map(fileToStorable));
+            const storableB = await Promise.all(folderB.map(fileToStorable));
+            sessionStorage.setItem('folderComparisonA', JSON.stringify(storableA));
+            sessionStorage.setItem('folderComparisonB', JSON.stringify(storableB));
+            sessionStorage.setItem('folderComparisonAName', folderAName);
+            sessionStorage.setItem('folderComparisonBName', folderBName);
+        } catch (error) {
+            console.error("Failed to save files to session storage:", error);
+        }
+    };
+    if (folderA.length > 0 || folderB.length > 0) {
+        saveFolders();
+    }
+
+  }, [folderA, folderB, folderAName, folderBName]);
 
   const handleFileUpload = (
     e: ChangeEvent<HTMLInputElement>,
@@ -114,13 +199,14 @@ export default function FolderComparison() {
       } else {
         nameSetter(files.length > 1 ? 'multiple-files' : firstFile.name);
       }
-      
-      const isFolderA = setter === setFolderA;
-      compareFolders(isFolderA ? fileArray : folderA, isFolderA ? folderB : fileArray);
     }
   };
 
   const compareFolders = async (filesA: File[], filesB: File[]) => {
+    if (filesA.length === 0 && filesB.length === 0) {
+        setComparison([]);
+        return;
+    }
     const fileMapA = new Map(filesA.map((f) => [f.name, f]));
     const fileMapB = new Map(filesB.map((f) => [f.name, f]));
     const allFileNames = new Set([...fileMapA.keys(), ...fileMapB.keys()]);
@@ -141,12 +227,16 @@ export default function FolderComparison() {
         }
         
         if (isTextFile(fileA) && isTextFile(fileB)) {
-            const contentA = await fileA.text();
-            const contentB = await fileB.text();
-            if (contentA !== contentB) {
-                newComparison.push({ name, status: 'modified' });
-            } else {
-                newComparison.push({ name, status: 'unchanged' });
+            try {
+              const contentA = await fileA.text();
+              const contentB = await fileB.text();
+              if (contentA !== contentB) {
+                  newComparison.push({ name, status: 'modified' });
+              } else {
+                  newComparison.push({ name, status: 'unchanged' });
+              }
+            } catch (e) {
+               newComparison.push({ name, status: 'modified' }); // Fallback for files that look like text but aren't
             }
         } else {
             const bufferA = await fileA.arrayBuffer();
@@ -179,6 +269,7 @@ export default function FolderComparison() {
                 newA[existingIndex] = fileToCopy;
             } else {
                 newA.push(fileToCopy);
+                newA.sort((a,b) => a.name.localeCompare(b.name));
             }
         }
     } else { // copy from A to B
@@ -189,13 +280,28 @@ export default function FolderComparison() {
                 newB[existingIndex] = fileToCopy;
             } else {
                 newB.push(fileToCopy);
+                newB.sort((a,b) => a.name.localeCompare(b.name));
             }
         }
     }
     setFolderA(newA);
     setFolderB(newB);
-    compareFolders(newA, newB);
   }
+
+  const handleClear = () => {
+    setFolderA([]);
+    setFolderB([]);
+    setFolderAName('folder-a');
+    setFolderBName('folder-b');
+    setComparison([]);
+    sessionStorage.removeItem('folderComparisonA');
+    sessionStorage.removeItem('folderComparisonB');
+    sessionStorage.removeItem('folderComparisonAName');
+    sessionStorage.removeItem('folderComparisonBName');
+    if (fileInputARef.current) fileInputARef.current.value = '';
+    if (fileInputBRef.current) fileInputBRef.current.value = '';
+  };
+
 
   const filteredComparison =
     filter === 'diff'
@@ -205,7 +311,12 @@ export default function FolderComparison() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Folder Comparison</CardTitle>
+        <div className="flex justify-between items-center">
+            <CardTitle>Folder Comparison</CardTitle>
+            <Button variant="ghost" size="sm" onClick={handleClear} disabled={folderA.length === 0 && folderB.length === 0}>
+                <Trash2 className="mr-2 h-4 w-4" /> Clear All
+            </Button>
+        </div>
       </CardHeader>
       <CardContent>
         <div className="flex justify-center gap-2 mb-6">
@@ -228,7 +339,7 @@ export default function FolderComparison() {
               <Upload className="mr-2 h-4 w-4" />
               Upload Folder A
             </Button>
-            <Card className="flex-1 bg-muted/20">
+            <Card className="flex-1 bg-muted/20 min-h-[200px]">
               <CardHeader>
                 <CardTitle className="text-lg font-medium">{folderAName}</CardTitle>
               </CardHeader>
@@ -256,7 +367,7 @@ export default function FolderComparison() {
               <Upload className="mr-2 h-4 w-4" />
               Upload Folder B
             </Button>
-            <Card className="flex-1 bg-muted/20">
+            <Card className="flex-1 bg-muted/20 min-h-[200px]">
               <CardHeader>
                 <CardTitle className="text-lg font-medium">{folderBName}</CardTitle>
               </CardHeader>

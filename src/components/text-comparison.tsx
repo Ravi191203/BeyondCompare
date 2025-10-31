@@ -3,7 +3,7 @@
 import React, { ChangeEvent, useRef, useState, useEffect, useCallback } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { ArrowLeft, ArrowRight, Upload, Copy, Undo, Redo } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Upload, Copy, Undo, Redo, Trash2 } from 'lucide-react';
 import { Textarea } from '@/components/ui/textarea';
 
 type DiffLine = {
@@ -87,17 +87,33 @@ const diff = (a: string[], b: string[]): DiffLine[] => {
 };
 
 export default function TextComparison() {
-  const [history, setHistory] = useState<{fileA: string, fileB: string}[]>([{fileA: '// Upload or paste File A', fileB: '// Upload or paste File B'}]);
-  const [historyIndex, setHistoryIndex] = useState(0);
+  const [history, setHistory] = useState<{fileA: string, fileB: string}[]>([]);
+  const [historyIndex, setHistoryIndex] = useState(-1);
 
-  const fileA = history[historyIndex].fileA;
-  const fileB = history[historyIndex].fileB;
+  const fileA = history[historyIndex]?.fileA ?? '';
+  const fileB = history[historyIndex]?.fileB ?? '';
   
   const [diffs, setDiffs] = useState<DiffLine[]>([]);
   const [filter, setFilter] = useState<'all' | 'diff'>('all');
 
   const fileAInputRef = useRef<HTMLInputElement>(null);
   const fileBInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const storedA = sessionStorage.getItem('textComparisonA');
+    const storedB = sessionStorage.getItem('textComparisonB');
+    const initialHistory = [{
+        fileA: storedA || '// Upload or paste File A',
+        fileB: storedB || '// Upload or paste File B'
+    }];
+    setHistory(initialHistory);
+    setHistoryIndex(0);
+  }, []);
+
+  useEffect(() => {
+    if(fileA) sessionStorage.setItem('textComparisonA', fileA);
+    if(fileB) sessionStorage.setItem('textComparisonB', fileB);
+  }, [fileA, fileB]);
 
   const updateState = (newA: string, newB: string) => {
     const newHistory = history.slice(0, historyIndex + 1);
@@ -124,36 +140,31 @@ export default function TextComparison() {
   const handleLineCopy = (line: DiffLine, direction: 'left' | 'right') => {
     const linesA = fileA.split('\n');
     const linesB = fileB.split('\n');
-    let newA = fileA;
-    let newB = fileB;
+    let newA = [...linesA];
+    let newB = [...linesB];
 
     if (direction === 'left') { // copy right to left
-      if (line.leftNum !== undefined && line.rightText !== undefined) {
-        linesA[line.leftNum - 1] = line.rightText;
-        newA = linesA.join('\n');
-      } else if (line.leftNum === undefined && line.rightText !== undefined) {
-        // Find where to insert the new line in A
-        const targetLine = line.rightNum !== undefined ? Math.min(line.rightNum -1, linesA.length) : linesA.length;
-        linesA.splice(targetLine, 0, line.rightText);
-        newA = linesA.join('\n');
-      } else if (line.rightText === undefined && line.leftNum !== undefined) {
-        linesA.splice(line.leftNum - 1, 1);
-        newA = linesA.join('\n');
+      const rightText = line.rightText ?? '';
+      if(line.leftNum !== undefined && line.rightNum !== undefined) { // modification
+        newA[line.leftNum - 1] = rightText;
+      } else if (line.leftNum === undefined) { // addition
+        const insertAt = line.rightNum !== undefined ? Math.min(line.rightNum-1, newA.length) : newA.length;
+        newA.splice(insertAt, 0, rightText);
+      } else { // deletion
+        newA.splice(line.leftNum - 1, 1);
       }
     } else { // copy left to right
-       if (line.rightNum !== undefined && line.leftText !== undefined) {
-        linesB[line.rightNum - 1] = line.leftText;
-        newB = linesB.join('\n');
-      } else if (line.rightNum === undefined && line.leftText !== undefined) {
-        const targetLine = line.leftNum !== undefined ? Math.min(line.leftNum -1, linesB.length) : linesB.length;
-        linesB.splice(targetLine, 0, line.leftText);
-        newB = linesB.join('\n');
-      } else if (line.leftText === undefined && line.rightNum !== undefined) {
-        linesB.splice(line.rightNum - 1, 1);
-        newB = linesB.join('\n');
+      const leftText = line.leftText ?? '';
+      if(line.leftNum !== undefined && line.rightNum !== undefined) { // modification
+        newB[line.rightNum - 1] = leftText;
+      } else if (line.rightNum === undefined) { // deletion
+        const insertAt = line.leftNum !== undefined ? Math.min(line.leftNum-1, newB.length) : newB.length;
+        newB.splice(insertAt, 0, leftText);
+      } else { // addition
+        newB.splice(line.rightNum - 1, 1);
       }
     }
-    updateState(newA, newB);
+    updateState(newA.join('\n'), newB.join('\n'));
   }
 
   const handleFullCopy = (direction: 'left' | 'right') => {
@@ -175,8 +186,18 @@ export default function TextComparison() {
       setHistoryIndex(historyIndex + 1);
     }
   };
+  
+  const handleClear = () => {
+    const initialState = { fileA: '// Upload or paste File A', fileB: '// Upload or paste File B' };
+    setHistory([initialState]);
+    setHistoryIndex(0);
+    sessionStorage.removeItem('textComparisonA');
+    sessionStorage.removeItem('textComparisonB');
+  };
+
 
   useEffect(() => {
+    if (fileA === null || fileB === null) return;
     const linesA = fileA.split('\n');
     const linesB = fileB.split('\n');
     setDiffs(diff(linesA, linesB));
@@ -190,7 +211,12 @@ export default function TextComparison() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Text File Comparison</CardTitle>
+        <div className="flex justify-between items-center">
+            <CardTitle>Text File Comparison</CardTitle>
+            <Button variant="ghost" size="sm" onClick={handleClear}>
+                <Trash2 className="mr-2 h-4 w-4" /> Clear
+            </Button>
+        </div>
       </CardHeader>
       <CardContent>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
@@ -236,8 +262,8 @@ export default function TextComparison() {
          <div className="flex justify-center gap-2 mb-6">
             <Button variant={filter === 'all' ? 'default' : 'outline'} onClick={() => setFilter('all')}>All</Button>
             <Button variant={filter === 'diff' ? 'default' : 'outline'} onClick={() => setFilter('diff')}>Diff</Button>
-            <Button variant="outline" onClick={handleUndo} disabled={historyIndex === 0}><Undo className="mr-2 h-4 w-4" />Undo</Button>
-            <Button variant="outline" onClick={handleRedo} disabled={historyIndex === history.length - 1}><Redo className="mr-2 h-4 w-4" />Redo</Button>
+            <Button variant="outline" onClick={handleUndo} disabled={historyIndex <= 0}><Undo className="mr-2 h-4 w-4" />Undo</Button>
+            <Button variant="outline" onClick={handleRedo} disabled={historyIndex >= history.length - 1}><Redo className="mr-2 h-4 w-4" />Redo</Button>
         </div>
         <div className="grid grid-cols-[1fr_auto_1fr] border rounded-lg overflow-hidden font-mono text-sm">
           <div className="sticky top-0 bg-muted/50 p-2 border-b font-semibold text-center">File A</div>
@@ -247,7 +273,7 @@ export default function TextComparison() {
           {filteredDiffs.map((line, index) => (
             <React.Fragment key={index}>
               {/* File A side */}
-              <div className={`grid grid-cols-[auto_1fr] group/left ${line.type === 'added' ? '' : line.type === 'deleted' || line.type === 'modified' ? 'bg-destructive/10' : 'bg-background'}`}>
+              <div className={`grid grid-cols-[auto_1fr] group/left ${line.type === 'added' ? 'bg-background' : line.type === 'deleted' || line.type === 'modified' ? 'bg-destructive/10' : 'bg-background'}`}>
                   <div className="px-2 min-h-[1.75rem] flex items-center justify-end select-none text-muted-foreground text-right border-r">
                     {line.leftNum}
                   </div>
@@ -257,13 +283,13 @@ export default function TextComparison() {
               </div>
 
               {/* Gutter with copy buttons */}
-               <div className="bg-muted/20 border-l relative flex items-center justify-center">
+               <div className="bg-muted/20 border-l relative flex items-center justify-center hover:bg-muted transition-colors">
                 {(line.type === 'modified' || line.type === 'added' || line.type === 'deleted') && (
                     <div className="flex flex-col gap-1 opacity-0 group-hover/left:opacity-100 group-hover/right:opacity-100 transition-opacity">
-                         <Button size="icon" variant="ghost" className="h-5 w-5" onClick={() => handleLineCopy(line, 'right')}>
+                         <Button size="icon" variant="ghost" className="h-5 w-5" onClick={() => handleLineCopy(line, 'right')} title="Copy to right">
                            <ArrowRight className="h-3 w-3" />
                         </Button>
-                        <Button size="icon" variant="ghost" className="h-5 w-5" onClick={() => handleLineCopy(line, 'left')}>
+                        <Button size="icon" variant="ghost" className="h-5 w-5" onClick={() => handleLineCopy(line, 'left')} title="Copy to left">
                            <ArrowLeft className="h-3 w-3" />
                         </Button>
                     </div>
@@ -271,7 +297,7 @@ export default function TextComparison() {
                </div>
 
               {/* File B side */}
-              <div className={`grid grid-cols-[auto_1fr] group/right border-l ${line.type === 'deleted' ? '' : line.type === 'added' || line.type === 'modified' ? 'bg-accent/10' : 'bg-background'}`}>
+              <div className={`grid grid-cols-[auto_1fr] group/right border-l ${line.type === 'deleted' ? 'bg-background' : line.type === 'added' || line.type === 'modified' ? 'bg-accent/10' : 'bg-background'}`}>
                  <div className="px-2 min-h-[1.75rem] flex items-center justify-end select-none text-muted-foreground text-right border-r">
                     {line.rightNum}
                   </div>

@@ -4,7 +4,7 @@ import { ChangeEvent, useRef, useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Textarea } from '@/components/ui/textarea';
-import { ArrowLeft, ArrowRight, Check, Upload } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, Upload, Trash2 } from 'lucide-react';
 
 type ConflictBlock = {
   type: 'unchanged' | 'conflict';
@@ -14,13 +14,25 @@ type ConflictBlock = {
 };
 
 export default function MergeEditor() {
-  const [fileAContent, setFileAContent] = useState('// Upload or paste File A');
-  const [fileBContent, setFileBContent] = useState('// Upload or paste File B');
+  const [fileAContent, setFileAContent] = useState('');
+  const [fileBContent, setFileBContent] = useState('');
   const [merged, setMerged] = useState('');
   const [conflictBlocks, setConflictBlocks] = useState<ConflictBlock[]>([]);
 
   const fileAInputRef = useRef<HTMLInputElement>(null);
   const fileBInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const storedA = sessionStorage.getItem('mergeEditorA');
+    const storedB = sessionStorage.getItem('mergeEditorB');
+    setFileAContent(storedA || '// Upload or paste File A');
+    setFileBContent(storedB || '// Upload or paste File B');
+  }, []);
+
+  useEffect(() => {
+    sessionStorage.setItem('mergeEditorA', fileAContent);
+    sessionStorage.setItem('mergeEditorB', fileBContent);
+  }, [fileAContent, fileBContent]);
 
   const handleFileAUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -37,8 +49,12 @@ export default function MergeEditor() {
       setFileBContent(text);
     }
   };
-  
+
   useEffect(() => {
+    if (!fileAContent || !fileBContent) {
+        setConflictBlocks([]);
+        return;
+    }
     const linesA = fileAContent.split('\n');
     const linesB = fileBContent.split('\n');
     
@@ -47,7 +63,7 @@ export default function MergeEditor() {
     let i = 0, j = 0;
     
     while (i < linesA.length || j < linesB.length) {
-      if (linesA[i] === linesB[j]) {
+      if (i < linesA.length && j < linesB.length && linesA[i] === linesB[j]) {
         if (newConflictBlocks.length > 0 && newConflictBlocks[newConflictBlocks.length - 1].type === 'unchanged') {
           newConflictBlocks[newConflictBlocks.length - 1].lines!.push(linesA[i]);
         } else {
@@ -61,7 +77,6 @@ export default function MergeEditor() {
         let conflictEndA = i;
         let conflictEndB = j;
         
-        // Find next sync point
         let foundSync = false;
         for(let a = conflictStartA; a < linesA.length && !foundSync; a++) {
             for(let b = conflictStartB; b < linesB.length; b++) {
@@ -79,12 +94,17 @@ export default function MergeEditor() {
             conflictEndB = linesB.length;
         }
 
-        newConflictBlocks.push({
-            type: 'conflict',
-            left: linesA.slice(conflictStartA, conflictEndA),
-            right: linesB.slice(conflictStartB, conflictEndB),
-        });
+        const leftBlock = linesA.slice(conflictStartA, conflictEndA);
+        const rightBlock = linesB.slice(conflictStartB, conflictEndB);
 
+        if (leftBlock.length > 0 || rightBlock.length > 0) {
+            newConflictBlocks.push({
+                type: 'conflict',
+                left: leftBlock,
+                right: rightBlock,
+            });
+        }
+        
         i = conflictEndA;
         j = conflictEndB;
       }
@@ -106,22 +126,41 @@ export default function MergeEditor() {
           if (block.right?.length === 0 && block.left?.length > 0) {
             return block.left.join('\n');
           }
+          // Avoid creating a conflict block if one side is empty. This is an add/delete, not a conflict.
+          if (block.left?.length === 0) return block.right!.join('\n');
+          if (block.right?.length === 0) return block.left!.join('\n');
+          
           return `<<<<<<< FILE A\n${block.left!.join('\n')}\n=======\n${block.right!.join('\n')}\n>>>>>>> FILE B`;
         })
         .join('\n')
     );
   }, [conflictBlocks]);
 
-  const resolveConflict = (left: string[], right: string[], choice: 'left' | 'right') => {
-    const originalConflict = `<<<<<<< FILE A\n${left.join('\n')}\n=======\n${right.join('\n')}\n>>>>>>> FILE B`;
-    const resolution = choice === 'left' ? left.join('\n') : right.join('\n');
-    setMerged(merged.replace(originalConflict, resolution));
+  const resolveConflict = (block: ConflictBlock, choice: 'left' | 'right') => {
+    const originalConflict = `<<<<<<< FILE A\n${block.left!.join('\n')}\n=======\n${block.right!.join('\n')}\n>>>>>>> FILE B`;
+    const resolution = choice === 'left' ? block.left!.join('\n') : block.right!.join('\n');
+    const newMerged = merged.replace(originalConflict, resolution);
+    setMerged(newMerged);
+  };
+
+  const handleClear = () => {
+    setFileAContent('// Upload or paste File A');
+    setFileBContent('// Upload or paste File B');
+    setMerged('');
+    setConflictBlocks([]);
+    sessionStorage.removeItem('mergeEditorA');
+    sessionStorage.removeItem('mergeEditorB');
   };
 
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Interactive Merge Editor</CardTitle>
+        <div className="flex justify-between items-center">
+            <CardTitle>Interactive Merge Editor</CardTitle>
+            <Button variant="ghost" size="sm" onClick={handleClear}>
+                <Trash2 className="mr-2 h-4 w-4" /> Clear
+            </Button>
+        </div>
       </CardHeader>
       <CardContent className="space-y-6">
         <div className="grid lg:grid-cols-2 gap-4 font-mono text-sm">
@@ -156,7 +195,7 @@ export default function MergeEditor() {
         </div>
 
         {conflictBlocks.map((block, index) => {
-          if (block.type === 'conflict' && merged.includes('<<<<<<<')) {
+          if (block.type === 'conflict' && merged.includes('<<<<<<<') && block.left && block.right && block.left.length > 0 && block.right.length > 0) {
             return (
               <Card key={index} className="bg-muted/20">
                 <CardHeader>
@@ -168,10 +207,10 @@ export default function MergeEditor() {
                       <pre className="font-mono text-sm whitespace-pre-wrap">{block.left!.join('\n')}</pre>
                     </div>
                     <div className="flex flex-col gap-2">
-                      <Button size="sm" onClick={() => resolveConflict(block.left!, block.right!, 'left')}>
+                      <Button size="sm" onClick={() => resolveConflict(block, 'left')}>
                         <ArrowLeft className="mr-2 h-4 w-4" /> Accept Left
                       </Button>
-                      <Button size="sm" onClick={() => resolveConflict(block.left!, block.right!, 'right')}>
+                      <Button size="sm" onClick={() => resolveConflict(block, 'right')}>
                         Accept Right <ArrowRight className="ml-2 h-4 w-4" />
                       </Button>
                     </div>
@@ -189,7 +228,7 @@ export default function MergeEditor() {
         <div>
           <h3 className="font-semibold mb-2 flex items-center gap-2">
             Merged Result
-            {!merged.includes('<<<<<<<') && (
+            {!merged.includes('<<<<<<<') && fileAContent && fileBContent && fileAContent !== '// Upload or paste File A' && (
               <span className="flex items-center gap-1 text-sm text-accent font-medium">
                 <Check className="h-4 w-4 text-green-400" /> All conflicts resolved
               </span>
