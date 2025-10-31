@@ -6,7 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Upload } from 'lucide-react';
 
 type DiffLine = {
-  type: 'added' | 'deleted' | 'unchanged';
+  type: 'added' | 'deleted' | 'unchanged' | 'modified';
   text: string;
   leftNum?: number;
   rightNum?: number;
@@ -87,6 +87,7 @@ export default function TextComparison() {
   const [fileA, setFileA] = useState('// Upload or paste File A');
   const [fileB, setFileB] = useState('// Upload or paste File B');
   const [diffs, setDiffs] = useState<DiffLine[]>([]);
+  const [filter, setFilter] = useState<'all' | 'diff'>('all');
 
   const fileAInputRef = useRef<HTMLInputElement>(null);
   const fileBInputRef = useRef<HTMLInputElement>(null);
@@ -113,6 +114,11 @@ export default function TextComparison() {
     setDiffs(diff(linesA, linesB));
   }, [fileA, fileB]);
 
+  const filteredDiffs =
+    filter === 'diff'
+      ? diffs.filter((line) => line.type !== 'unchanged')
+      : diffs;
+
   return (
     <Card>
       <CardHeader>
@@ -131,11 +137,15 @@ export default function TextComparison() {
             Upload File B
           </Button>
         </div>
+         <div className="flex justify-center gap-2 mb-6">
+            <Button variant={filter === 'all' ? 'default' : 'outline'} onClick={() => setFilter('all')}>All</Button>
+            <Button variant={filter === 'diff' ? 'default' : 'outline'} onClick={() => setFilter('diff')}>Diff</Button>
+        </div>
         <div className="grid grid-cols-[auto,1fr,auto,1fr] border rounded-lg overflow-hidden font-mono text-sm">
           <div className="sticky top-0 bg-muted/50 p-2 border-b font-semibold col-span-2 text-center">File A</div>
           <div className="sticky top-0 bg-muted/50 p-2 border-b font-semibold col-span-2 text-center border-l">File B</div>
           
-          {diffs.map((line, index) => (
+          {filteredDiffs.map((line, index) => (
             <React.Fragment key={index}>
               {/* Line numbers for File A */}
               <div className={`bg-muted/20 select-none text-muted-foreground text-right border-r ${line.type === 'added' ? '' : line.type === 'deleted' || line.type === 'modified' ? 'bg-destructive/10' : ''}`}>
