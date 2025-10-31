@@ -1,9 +1,9 @@
 'use client';
 
-import React, { ChangeEvent, useRef, useState, useEffect } from 'react';
+import React, { ChangeEvent, useRef, useState, useEffect, useCallback } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { ArrowLeft, ArrowRight, Upload, Copy } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Upload, Copy, Undo, Redo } from 'lucide-react';
 import { Textarea } from '@/components/ui/textarea';
 
 type DiffLine = {
@@ -87,19 +87,29 @@ const diff = (a: string[], b: string[]): DiffLine[] => {
 };
 
 export default function TextComparison() {
-  const [fileA, setFileA] = useState('// Upload or paste File A');
-  const [fileB, setFileB] = useState('// Upload or paste File B');
+  const [history, setHistory] = useState<{fileA: string, fileB: string}[]>([{fileA: '// Upload or paste File A', fileB: '// Upload or paste File B'}]);
+  const [historyIndex, setHistoryIndex] = useState(0);
+
+  const fileA = history[historyIndex].fileA;
+  const fileB = history[historyIndex].fileB;
+  
   const [diffs, setDiffs] = useState<DiffLine[]>([]);
   const [filter, setFilter] = useState<'all' | 'diff'>('all');
 
   const fileAInputRef = useRef<HTMLInputElement>(null);
   const fileBInputRef = useRef<HTMLInputElement>(null);
 
+  const updateState = (newA: string, newB: string) => {
+    const newHistory = history.slice(0, historyIndex + 1);
+    setHistory([...newHistory, {fileA: newA, fileB: newB}]);
+    setHistoryIndex(newHistory.length);
+  }
+
   const handleFileAUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
       const text = await file.text();
-      setFileA(text);
+      updateState(text, fileB);
     }
   };
 
@@ -107,31 +117,64 @@ export default function TextComparison() {
     const file = e.target.files?.[0];
     if (file) {
       const text = await file.text();
-      setFileB(text);
+      updateState(fileA, text);
     }
   };
   
   const handleLineCopy = (line: DiffLine, direction: 'left' | 'right') => {
     const linesA = fileA.split('\n');
     const linesB = fileB.split('\n');
+    let newA = fileA;
+    let newB = fileB;
 
-    if (direction === 'left' && line.leftNum !== undefined) { // copy right to left
-        linesA[line.leftNum - 1] = line.rightText ?? '';
-        setFileA(linesA.join('\n'));
-    } else if (direction === 'right' && line.rightNum !== undefined) { // copy left to right
-        linesB[line.rightNum - 1] = line.leftText ?? '';
-        setFileB(linesB.join('\n'));
+    if (direction === 'left') { // copy right to left
+      if (line.leftNum !== undefined && line.rightText !== undefined) {
+        linesA[line.leftNum - 1] = line.rightText;
+        newA = linesA.join('\n');
+      } else if (line.leftNum === undefined && line.rightText !== undefined) {
+        // Find where to insert the new line in A
+        const targetLine = line.rightNum !== undefined ? Math.min(line.rightNum -1, linesA.length) : linesA.length;
+        linesA.splice(targetLine, 0, line.rightText);
+        newA = linesA.join('\n');
+      } else if (line.rightText === undefined && line.leftNum !== undefined) {
+        linesA.splice(line.leftNum - 1, 1);
+        newA = linesA.join('\n');
+      }
+    } else { // copy left to right
+       if (line.rightNum !== undefined && line.leftText !== undefined) {
+        linesB[line.rightNum - 1] = line.leftText;
+        newB = linesB.join('\n');
+      } else if (line.rightNum === undefined && line.leftText !== undefined) {
+        const targetLine = line.leftNum !== undefined ? Math.min(line.leftNum -1, linesB.length) : linesB.length;
+        linesB.splice(targetLine, 0, line.leftText);
+        newB = linesB.join('\n');
+      } else if (line.leftText === undefined && line.rightNum !== undefined) {
+        linesB.splice(line.rightNum - 1, 1);
+        newB = linesB.join('\n');
+      }
     }
+    updateState(newA, newB);
   }
 
   const handleFullCopy = (direction: 'left' | 'right') => {
     if (direction === 'left') {
-        setFileA(fileB);
+        updateState(fileB, fileB);
     } else {
-        setFileB(fileA);
+        updateState(fileA, fileA);
     }
   }
 
+  const handleUndo = () => {
+    if (historyIndex > 0) {
+      setHistoryIndex(historyIndex - 1);
+    }
+  };
+
+  const handleRedo = () => {
+    if (historyIndex < history.length - 1) {
+      setHistoryIndex(historyIndex + 1);
+    }
+  };
 
   useEffect(() => {
     const linesA = fileA.split('\n');
@@ -165,7 +208,7 @@ export default function TextComparison() {
             </div>
             <Textarea
               value={fileA}
-              onChange={(e) => setFileA(e.target.value)}
+              onChange={(e) => updateState(e.target.value, fileB)}
               className="border rounded-md p-4 bg-muted/20 h-48 font-mono text-sm"
               aria-label="File A content"
             />
@@ -184,7 +227,7 @@ export default function TextComparison() {
             </div>
              <Textarea
               value={fileB}
-              onChange={(e) => setFileB(e.target.value)}
+              onChange={(e) => updateState(fileA, e.target.value)}
               className="border rounded-md p-4 bg-muted/20 h-48 font-mono text-sm"
               aria-label="File B content"
             />
@@ -193,6 +236,8 @@ export default function TextComparison() {
          <div className="flex justify-center gap-2 mb-6">
             <Button variant={filter === 'all' ? 'default' : 'outline'} onClick={() => setFilter('all')}>All</Button>
             <Button variant={filter === 'diff' ? 'default' : 'outline'} onClick={() => setFilter('diff')}>Diff</Button>
+            <Button variant="outline" onClick={handleUndo} disabled={historyIndex === 0}><Undo className="mr-2 h-4 w-4" />Undo</Button>
+            <Button variant="outline" onClick={handleRedo} disabled={historyIndex === history.length - 1}><Redo className="mr-2 h-4 w-4" />Redo</Button>
         </div>
         <div className="grid grid-cols-[1fr_auto_1fr] border rounded-lg overflow-hidden font-mono text-sm">
           <div className="sticky top-0 bg-muted/50 p-2 border-b font-semibold text-center">File A</div>
@@ -204,7 +249,7 @@ export default function TextComparison() {
               {/* File A side */}
               <div className={`grid grid-cols-[auto_1fr] group/left ${line.type === 'added' ? '' : line.type === 'deleted' || line.type === 'modified' ? 'bg-destructive/10' : 'bg-background'}`}>
                   <div className="px-2 min-h-[1.75rem] flex items-center justify-end select-none text-muted-foreground text-right border-r">
-                    {line.type !== 'added' ? line.leftNum : ''}
+                    {line.leftNum}
                   </div>
                   <div className="px-2 min-h-[1.75rem] flex items-center">
                     <pre className="whitespace-pre-wrap">{line.type !== 'added' ? line.leftText ?? line.text : ''}</pre>
@@ -213,13 +258,13 @@ export default function TextComparison() {
 
               {/* Gutter with copy buttons */}
                <div className="bg-muted/20 border-l relative flex items-center justify-center">
-                {line.type === 'modified' && (
+                {(line.type === 'modified' || line.type === 'added' || line.type === 'deleted') && (
                     <div className="flex flex-col gap-1 opacity-0 group-hover/left:opacity-100 group-hover/right:opacity-100 transition-opacity">
-                         <Button size="icon" variant="ghost" className="h-5 w-5" onClick={() => handleLineCopy(line, 'left')}>
-                           <ArrowLeft className="h-3 w-3" />
-                        </Button>
-                        <Button size="icon" variant="ghost" className="h-5 w-5" onClick={() => handleLineCopy(line, 'right')}>
+                         <Button size="icon" variant="ghost" className="h-5 w-5" onClick={() => handleLineCopy(line, 'right')}>
                            <ArrowRight className="h-3 w-3" />
+                        </Button>
+                        <Button size="icon" variant="ghost" className="h-5 w-5" onClick={() => handleLineCopy(line, 'left')}>
+                           <ArrowLeft className="h-3 w-3" />
                         </Button>
                     </div>
                 )}
@@ -228,7 +273,7 @@ export default function TextComparison() {
               {/* File B side */}
               <div className={`grid grid-cols-[auto_1fr] group/right border-l ${line.type === 'deleted' ? '' : line.type === 'added' || line.type === 'modified' ? 'bg-accent/10' : 'bg-background'}`}>
                  <div className="px-2 min-h-[1.75rem] flex items-center justify-end select-none text-muted-foreground text-right border-r">
-                    {line.type !== 'deleted' ? line.rightNum : ''}
+                    {line.rightNum}
                   </div>
                   <div className="px-2 min-h-[1.75rem] flex items-center">
                      <pre className="whitespace-pre-wrap">{line.type !== 'deleted' ? line.rightText ?? line.text : ''}</pre>
