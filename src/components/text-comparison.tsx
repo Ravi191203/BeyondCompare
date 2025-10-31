@@ -3,11 +3,13 @@
 import React, { ChangeEvent, useRef, useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Upload } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Upload } from 'lucide-react';
 
 type DiffLine = {
   type: 'added' | 'deleted' | 'unchanged' | 'modified';
-  text: string;
+  text?: string;
+  leftText?: string;
+  rightText?: string;
   leftNum?: number;
   rightNum?: number;
 };
@@ -60,11 +62,11 @@ const diff = (a: string[], b: string[]): DiffLine[] => {
         for (let k = 0; k < maxLines; k++) {
             finalDiff.push({
                 type: 'modified',
-                left: leftLines[k]?.text ?? '',
-                right: rightLines[k]?.text ?? '',
+                leftText: leftLines[k]?.text,
+                rightText: rightLines[k]?.text,
                 leftNum: leftLines[k]?.leftNum,
                 rightNum: rightLines[k]?.rightNum,
-            } as any);
+            });
         }
         buffer = [];
     }
@@ -107,6 +109,14 @@ export default function TextComparison() {
       setFileB(text);
     }
   };
+  
+  const handleCopy = (line: DiffLine, direction: 'left' | 'right') => {
+    if (direction === 'left') { // copy right to left
+        setFileA(fileA.replace(line.leftText ?? '', line.rightText ?? ''));
+    } else { // copy left to right
+        setFileB(fileB.replace(line.rightText ?? '', line.leftText ?? ''));
+    }
+  }
 
   useEffect(() => {
     const linesA = fileA.split('\n');
@@ -141,37 +151,51 @@ export default function TextComparison() {
             <Button variant={filter === 'all' ? 'default' : 'outline'} onClick={() => setFilter('all')}>All</Button>
             <Button variant={filter === 'diff' ? 'default' : 'outline'} onClick={() => setFilter('diff')}>Diff</Button>
         </div>
-        <div className="grid grid-cols-[auto,1fr,auto,1fr] border rounded-lg overflow-hidden font-mono text-sm">
+        <div className="grid grid-cols-[auto,1fr,auto,1fr] border rounded-lg overflow-hidden font-mono text-sm group/diff">
           <div className="sticky top-0 bg-muted/50 p-2 border-b font-semibold col-span-2 text-center">File A</div>
           <div className="sticky top-0 bg-muted/50 p-2 border-b font-semibold col-span-2 text-center border-l">File B</div>
           
           {filteredDiffs.map((line, index) => (
             <React.Fragment key={index}>
               {/* Line numbers for File A */}
-              <div className={`bg-muted/20 select-none text-muted-foreground text-right border-r ${line.type === 'added' ? '' : line.type === 'deleted' || line.type === 'modified' ? 'bg-destructive/10' : ''}`}>
+              <div className={`bg-muted/20 select-none text-muted-foreground text-right border-r relative ${line.type === 'added' ? '' : line.type === 'deleted' || line.type === 'modified' ? 'bg-destructive/10' : ''}`}>
                 <div className="px-2 min-h-[1.75rem] flex items-center justify-end">
                   {line.type !== 'added' ? line.leftNum : ''}
                 </div>
+                 {line.type === 'modified' && (
+                     <div className="absolute top-1/2 -translate-y-1/2 right-full mr-1 opacity-0 group-hover/diff:opacity-100">
+                        <Button size="icon" variant="ghost" className="h-5 w-5" onClick={() => handleCopy(line, 'left')}>
+                           <ArrowLeft className="h-3 w-3" />
+                        </Button>
+                    </div>
+                )}
               </div>
 
               {/* Content for File A */}
               <div className={`${line.type === 'added' ? '' : line.type === 'deleted' || line.type === 'modified' ? 'bg-destructive/10' : 'bg-background'}`}>
                 <div className="px-2 min-h-[1.75rem] flex items-center">
-                  <pre className="whitespace-pre-wrap">{line.type !== 'added' ? (line as any).left ?? line.text : ''}</pre>
+                  <pre className="whitespace-pre-wrap">{line.type !== 'added' ? line.leftText ?? line.text : ''}</pre>
                 </div>
               </div>
 
               {/* Line numbers for File B */}
-              <div className={`bg-muted/20 select-none text-muted-foreground text-right border-x ${line.type === 'deleted' ? '' : line.type === 'added' || line.type === 'modified' ? 'bg-accent/10' : ''}`}>
+              <div className={`bg-muted/20 select-none text-muted-foreground text-right border-x relative ${line.type === 'deleted' ? '' : line.type === 'added' || line.type === 'modified' ? 'bg-accent/10' : ''}`}>
                 <div className="px-2 min-h-[1.75rem] flex items-center justify-end">
                   {line.type !== 'deleted' ? line.rightNum : ''}
                 </div>
+                 {line.type === 'modified' && (
+                    <div className="absolute top-1/2 -translate-y-1/2 left-full ml-1 opacity-0 group-hover/diff:opacity-100">
+                        <Button size="icon" variant="ghost" className="h-5 w-5" onClick={() => handleCopy(line, 'right')}>
+                           <ArrowRight className="h-3 w-3" />
+                        </Button>
+                    </div>
+                )}
               </div>
 
               {/* Content for File B */}
               <div className={`${line.type === 'deleted' ? '' : line.type === 'added' || line.type === 'modified' ? 'bg-accent/10' : 'bg-background'}`}>
                 <div className="px-2 min-h-[1.75rem] flex items-center">
-                  <pre className="whitespace-pre-wrap">{line.type !== 'deleted' ? (line as any).right ?? line.text : ''}</pre>
+                  <pre className="whitespace-pre-wrap">{line.type !== 'deleted' ? line.rightText ?? line.text : ''}</pre>
                 </div>
               </div>
             </React.Fragment>

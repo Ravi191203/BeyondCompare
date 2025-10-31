@@ -3,7 +3,7 @@
 import { ChangeEvent, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Upload, File, FilePlus, FileMinus, FileDiff } from 'lucide-react';
+import { Upload, File, FilePlus, FileMinus, FileDiff, ArrowLeft, ArrowRight, Copy } from 'lucide-react';
 
 type FileStatus = 'added' | 'deleted' | 'modified' | 'unchanged';
 
@@ -39,7 +39,7 @@ const FileIcon = ({ status }: { status: string }) => {
   }
 };
 
-const FileItem = ({ name, status }: { name: string; status: FileStatus }) => {
+const FileItem = ({ name, status, onCopy }: { name: string; status: FileStatus; onCopy: (direction: 'left' | 'right') => void; }) => {
   let bgClass = '';
   let textClass = '';
   switch (status) {
@@ -58,9 +58,31 @@ const FileItem = ({ name, status }: { name: string; status: FileStatus }) => {
   }
 
   return (
-    <div className={`flex items-center gap-3 p-2 rounded-md ${bgClass}`}>
+    <div className={`flex items-center gap-3 p-2 rounded-md ${bgClass} group`}>
       <FileIcon status={status} />
       <span className={`flex-1 truncate ${textClass}`}>{name}</span>
+      <div className="opacity-0 group-hover:opacity-100 transition-opacity">
+        {status === 'added' && (
+          <Button size="icon" variant="ghost" className="h-6 w-6" onClick={() => onCopy('left')}>
+            <ArrowLeft className="h-4 w-4" />
+          </Button>
+        )}
+        {status === 'deleted' && (
+          <Button size="icon" variant="ghost" className="h-6 w-6" onClick={() => onCopy('right')}>
+            <ArrowRight className="h-4 w-4" />
+          </Button>
+        )}
+        {status === 'modified' && (
+          <>
+            <Button size="icon" variant="ghost" className="h-6 w-6" onClick={() => onCopy('left')}>
+                <ArrowLeft className="h-4 w-4" />
+            </Button>
+            <Button size="icon" variant="ghost" className="h-6 w-6" onClick={() => onCopy('right')}>
+                <ArrowRight className="h-4 w-4" />
+            </Button>
+          </>
+        )}
+      </div>
     </div>
   );
 };
@@ -92,10 +114,9 @@ export default function FolderComparison() {
       } else {
         nameSetter(files.length > 1 ? 'multiple-files' : firstFile.name);
       }
-      compareFolders(
-        setter === setFolderA ? fileArray : folderA,
-        setter === setFolderB ? fileArray : folderB
-      );
+      
+      const isFolderA = setter === setFolderA;
+      compareFolders(isFolderA ? fileArray : folderA, isFolderA ? folderB : fileArray);
     }
   };
 
@@ -119,7 +140,6 @@ export default function FolderComparison() {
             continue;
         }
         
-        // Simple heuristic to treat as text or binary
         if (isTextFile(fileA) && isTextFile(fileB)) {
             const contentA = await fileA.text();
             const contentB = await fileB.text();
@@ -129,7 +149,6 @@ export default function FolderComparison() {
                 newComparison.push({ name, status: 'unchanged' });
             }
         } else {
-            // Binary comparison
             const bufferA = await fileA.arrayBuffer();
             const bufferB = await fileB.arrayBuffer();
             if (!areBuffersEqual(bufferA, bufferB)) {
@@ -147,6 +166,36 @@ export default function FolderComparison() {
 
     setComparison(newComparison.sort((a,b) => a.name.localeCompare(b.name)));
   };
+
+  const handleCopy = (fileName: string, direction: 'left' | 'right') => {
+    let newA = [...folderA];
+    let newB = [...folderB];
+    
+    if (direction === 'left') { // copy from B to A
+        const fileToCopy = folderB.find(f => f.name === fileName);
+        if (fileToCopy) {
+            const existingIndex = newA.findIndex(f => f.name === fileName);
+            if (existingIndex !== -1) {
+                newA[existingIndex] = fileToCopy;
+            } else {
+                newA.push(fileToCopy);
+            }
+        }
+    } else { // copy from A to B
+        const fileToCopy = folderA.find(f => f.name === fileName);
+        if(fileToCopy) {
+            const existingIndex = newB.findIndex(f => f.name === fileName);
+            if(existingIndex !== -1) {
+                newB[existingIndex] = fileToCopy;
+            } else {
+                newB.push(fileToCopy);
+            }
+        }
+    }
+    setFolderA(newA);
+    setFolderB(newB);
+    compareFolders(newA, newB);
+  }
 
   const filteredComparison =
     filter === 'diff'
@@ -187,7 +236,7 @@ export default function FolderComparison() {
                 {filteredComparison
                   .filter((f) => f.status !== 'added')
                   .map((file) => (
-                    <FileItem key={file.name + '-a'} {...file} />
+                    <FileItem key={file.name + '-a'} {...file} onCopy={(dir) => handleCopy(file.name, dir)} />
                   ))}
               </CardContent>
             </Card>
@@ -215,7 +264,7 @@ export default function FolderComparison() {
                  {filteredComparison
                   .filter((f) => f.status !== 'deleted')
                   .map((file) => (
-                    <FileItem key={file.name + '-b'} {...file} />
+                    <FileItem key={file.name + '-b'} {...file} onCopy={(dir) => handleCopy(file.name, dir)}/>
                   ))}
               </CardContent>
             </Card>
