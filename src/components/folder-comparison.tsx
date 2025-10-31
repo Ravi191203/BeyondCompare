@@ -87,13 +87,14 @@ const buildFileTree = (files: File[], status: FileStatus): TreeNode => {
     let currentNode = root;
 
     parts.forEach((part, index) => {
+      const isLastPart = index === parts.length - 1;
+      const currentPath = parts.slice(0, index + 1).join('/');
       let childNode = currentNode.children?.find(child => child.name === part);
 
-      const isLastPart = index === parts.length - 1;
       if (!childNode) {
         childNode = {
           name: part,
-          path: parts.slice(0, index + 1).join('/'),
+          path: currentPath,
           type: isLastPart ? 'file' : 'folder',
           status,
           children: isLastPart ? undefined : [],
@@ -108,6 +109,14 @@ const buildFileTree = (files: File[], status: FileStatus): TreeNode => {
     });
   });
 
+  const sortChildren = (node: TreeNode) => {
+      if(node.children) {
+          node.children.sort((a,b) => (a.type.localeCompare(b.type)) || a.name.localeCompare(b.name));
+          node.children.forEach(sortChildren);
+      }
+  };
+  sortChildren(root);
+
   return root;
 };
 
@@ -118,11 +127,12 @@ const mergeTrees = (treeA: TreeNode, treeB: TreeNode): TreeNode => {
     
     const findNode = (tree: TreeNode, path: string): TreeNode | undefined => {
         if (!tree.children) return undefined;
-        for (const child of tree.children) {
-            if (child.path === path) return child;
-            if (path.startsWith(child.path + '/')) {
-                const found = findNode(child, path);
-                if (found) return found;
+        let queue: TreeNode[] = [...tree.children];
+        while (queue.length > 0) {
+            const node = queue.shift()!;
+            if (node.path === path) return node;
+            if (node.children) {
+                queue.push(...node.children);
             }
         }
         return undefined;
@@ -133,11 +143,12 @@ const mergeTrees = (treeA: TreeNode, treeB: TreeNode): TreeNode => {
       let current = root;
       for (let i=0; i<parts.length-1; i++) {
         const part = parts[i];
+        const currentPath = parts.slice(0, i + 1).join('/');
         let found = current.children?.find(c => c.name === part);
         if(!found) {
           const newFolder: TreeNode = {
             name: part,
-            path: parts.slice(0, i + 1).join('/'),
+            path: currentPath,
             type: 'folder',
             status: 'unchanged',
             children: [],
@@ -155,7 +166,6 @@ const mergeTrees = (treeA: TreeNode, treeB: TreeNode): TreeNode => {
     allPaths.forEach(path => {
         const nodeA = findNode(treeA, path);
         const nodeB = findNode(treeB, path);
-
         if (nodeA && !nodeB) {
             // Deleted
             const deletedNode: TreeNode = { ...nodeA, status: 'deleted' };
@@ -167,15 +177,8 @@ const mergeTrees = (treeA: TreeNode, treeB: TreeNode): TreeNode => {
         } else if (nodeA && nodeB) {
             // Potentially modified or unchanged
             if (nodeA.type === 'folder' && nodeB.type === 'folder') {
-                const mergedChildren = mergeTrees(nodeA, nodeB);
-                let folderStatus: FileStatus = 'unchanged';
-                const checkStatus = (node: TreeNode) => {
-                    if (node.status !== 'unchanged') folderStatus = 'modified';
-                    node.children?.forEach(checkStatus);
-                }
-                mergedChildren.children?.forEach(checkStatus);
-                
-                 const folderNode: TreeNode = { ...nodeA, status: folderStatus, children: mergedChildren.children };
+                // Folder exists in both, defer status until children are processed
+                 const folderNode: TreeNode = { ...nodeA, status: 'unchanged', children: [] };
                  recursiveAdd(folderNode, mergedRoot);
 
             } else if (nodeA.type === 'file' && nodeB.type === 'file') {
@@ -183,6 +186,19 @@ const mergeTrees = (treeA: TreeNode, treeB: TreeNode): TreeNode => {
             }
         }
     });
+
+    // Recursively merge children of folders present in both A and B
+    mergedRoot.children?.forEach(child => {
+        if(child.type === 'folder') {
+            const nodeA = findNode(treeA, child.path);
+            const nodeB = findNode(treeB, child.path);
+            if (nodeA && nodeB) {
+                const mergedChildren = mergeTrees(nodeA, nodeB);
+                child.children = mergedChildren.children;
+            }
+        }
+    });
+
 
     const sortChildren = (node: TreeNode) => {
         if(node.children) {
@@ -206,6 +222,7 @@ const TreeView = ({ nodes, onCopy, onCompareFile, side }: { nodes: TreeNode[], o
       case 'added': return 'bg-green-500/10';
       case 'deleted': return 'bg-red-500/10';
       case 'modified': return 'bg-blue-500/10';
+      case 'unchanged': return 'bg-green-500/5';
       default: return '';
     }
   };
@@ -223,7 +240,7 @@ const TreeView = ({ nodes, onCopy, onCompareFile, side }: { nodes: TreeNode[], o
   };
 
   const handleNodeClick = (e: React.MouseEvent, node: TreeNode) => {
-    if (node.type === 'file' && node.status !== 'unchanged') {
+    if (node.type === 'file') {
       e.preventDefault(); // prevent collapsible from toggling
       onCompareFile(node.path);
     }
@@ -248,7 +265,7 @@ const TreeView = ({ nodes, onCopy, onCompareFile, side }: { nodes: TreeNode[], o
               </CollapsibleContent>
             </Collapsible>
           ) : (
-            <div className={`flex items-center gap-2 p-1 rounded-md group ${getStatusClasses(node.status)} ${node.status !== 'unchanged' ? 'cursor-pointer' : ''}`} onClick={(e) => handleNodeClick(e, node)}>
+            <div className={`flex items-center gap-2 p-1 rounded-md group ${getStatusClasses(node.status)} cursor-pointer`} onClick={(e) => handleNodeClick(e, node)}>
                {getIcon(node, false)}
                  <span className={`truncate ${node.status === 'deleted' ? 'line-through opacity-70' : ''}`}>{node.name}</span>
                <div className="flex-1"></div>
@@ -306,6 +323,9 @@ export default function FolderComparison({ onCompareFile }: { onCompareFile: (fi
                 const filesA = parsedA.map(storableToFile);
                 setFolderA(filesA);
                 if (filesA.length > 0) setFolderAName(sessionStorage.getItem('folderComparisonAName') || 'folder-a');
+            } else {
+                setFolderA([]);
+                setFolderAName('folder-a');
             }
     
             const storedB = sessionStorage.getItem('folderComparisonB');
@@ -314,6 +334,9 @@ export default function FolderComparison({ onCompareFile }: { onCompareFile: (fi
                 const filesB = parsedB.map(storableToFile);
                 setFolderB(filesB);
                 if (filesB.length > 0) setFolderBName(sessionStorage.getItem('folderComparisonBName') || 'folder-b');
+            } else {
+                setFolderB([]);
+                setFolderBName('folder-b');
             }
         } catch (error) {
             console.error("Failed to load files from session storage:", error);
@@ -418,14 +441,17 @@ export default function FolderComparison({ onCompareFile }: { onCompareFile: (fi
             }
              if (node.type === 'folder') {
                 const hasChanges = node.children.some(child => child.status !== 'unchanged');
-                if (hasChanges) {
+                const inA = treeA.children?.some(c => c.path === node.path || node.path.startsWith(c.path + '/'));
+                const inB = treeB.children?.some(c => c.path === node.path || node.path.startsWith(c.path + '/'));
+
+                if(hasChanges) {
                     node.status = 'modified';
+                } else if (inA && !inB) {
+                    node.status = 'deleted';
+                } else if (!inA && inB) {
+                    node.status = 'added';
                 } else {
-                    const pathA = treeA.children?.some(c => c.path === node.path)
-                    const pathB = treeB.children?.some(c => c.path === node.path)
-                    if (pathA && !pathB) node.status = 'deleted';
-                    else if (!pathA && pathB) node.status = 'added';
-                    else node.status = 'unchanged';
+                    node.status = 'unchanged';
                 }
             }
         }
@@ -491,6 +517,10 @@ export default function FolderComparison({ onCompareFile }: { onCompareFile: (fi
     setComparisonTree(null);
     if (fileInputARef.current) fileInputARef.current.value = '';
     if (fileInputBRef.current) fileInputBRef.current.value = '';
+    sessionStorage.removeItem('folderComparisonA');
+    sessionStorage.removeItem('folderComparisonB');
+    sessionStorage.removeItem('folderComparisonAName');
+    sessionStorage.removeItem('folderComparisonBName');
   };
 
   const filterTree = (node: TreeNode, currentFilter: 'all' | 'diff'): TreeNode | null => {
