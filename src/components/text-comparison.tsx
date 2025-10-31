@@ -3,7 +3,7 @@
 import React, { ChangeEvent, useRef, useState, useEffect, useCallback } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { ArrowLeft, ArrowRight, Upload, Copy, Undo, Redo, Trash2 } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Upload, Copy, Undo, Redo, Trash2, Download } from 'lucide-react';
 import { Textarea } from '@/components/ui/textarea';
 
 type DiffLine = {
@@ -98,22 +98,36 @@ export default function TextComparison() {
 
   const fileAInputRef = useRef<HTMLInputElement>(null);
   const fileBInputRef = useRef<HTMLInputElement>(null);
+  const [fileAName, setFileAName] = useState('file_a.txt');
+  const [fileBName, setFileBName] = useState('file_b.txt');
 
   useEffect(() => {
     const storedA = sessionStorage.getItem('textComparisonA');
     const storedB = sessionStorage.getItem('textComparisonB');
+    const storedAName = sessionStorage.getItem('textComparisonAName');
+    const storedBName = sessionStorage.getItem('textComparisonBName');
+    
     const initialHistory = [{
         fileA: storedA || '// Upload or paste File A',
         fileB: storedB || '// Upload or paste File B'
     }];
     setHistory(initialHistory);
     setHistoryIndex(0);
+    if(storedAName) setFileAName(storedAName);
+    if(storedBName) setFileBName(storedBName);
+
   }, []);
 
   useEffect(() => {
-    if(fileA) sessionStorage.setItem('textComparisonA', fileA);
-    if(fileB) sessionStorage.setItem('textComparisonB', fileB);
-  }, [fileA, fileB]);
+    if(fileA) {
+        sessionStorage.setItem('textComparisonA', fileA);
+        sessionStorage.setItem('textComparisonAName', fileAName);
+    }
+    if(fileB) {
+        sessionStorage.setItem('textComparisonB', fileB);
+        sessionStorage.setItem('textComparisonBName', fileBName);
+    }
+  }, [fileA, fileB, fileAName, fileBName]);
 
   const updateState = (newA: string, newB: string) => {
     const newHistory = history.slice(0, historyIndex + 1);
@@ -125,6 +139,7 @@ export default function TextComparison() {
     const file = e.target.files?.[0];
     if (file) {
       const text = await file.text();
+      setFileAName(file.name);
       updateState(text, fileB);
     }
   };
@@ -133,6 +148,7 @@ export default function TextComparison() {
     const file = e.target.files?.[0];
     if (file) {
       const text = await file.text();
+      setFileBName(file.name);
       updateState(fileA, text);
     }
   };
@@ -150,7 +166,7 @@ export default function TextComparison() {
       } else if (line.leftNum === undefined) { // addition
         const insertAt = line.rightNum !== undefined ? Math.min(line.rightNum-1, newA.length) : newA.length;
         newA.splice(insertAt, 0, rightText);
-      } else { // deletion
+      } else { // was deletion, now we undo it (which is an add on the other side but here we just restore it)
         newA.splice(line.leftNum - 1, 1);
       }
     } else { // copy left to right
@@ -160,7 +176,7 @@ export default function TextComparison() {
       } else if (line.rightNum === undefined) { // deletion
         const insertAt = line.leftNum !== undefined ? Math.min(line.leftNum-1, newB.length) : newB.length;
         newB.splice(insertAt, 0, leftText);
-      } else { // addition
+      } else { // was addition, now we undo it (which is a delete on this side)
         newB.splice(line.rightNum - 1, 1);
       }
     }
@@ -193,6 +209,22 @@ export default function TextComparison() {
     setHistoryIndex(0);
     sessionStorage.removeItem('textComparisonA');
     sessionStorage.removeItem('textComparisonB');
+    sessionStorage.removeItem('textComparisonAName');
+    sessionStorage.removeItem('textComparisonBName');
+    setFileAName('file_a.txt');
+    setFileBName('file_b.txt');
+  };
+
+  const handleSave = (content: string, fileName: string) => {
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
 
@@ -222,15 +254,21 @@ export default function TextComparison() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
           <div className="flex flex-col gap-2">
             <input type="file" ref={fileAInputRef} style={{display: 'none'}} onChange={handleFileAUpload} />
-            <div className="flex justify-between items-center">
+            <div className="flex justify-between items-center flex-wrap gap-2">
                  <Button variant="outline" onClick={() => fileAInputRef.current?.click()}>
                     <Upload className="mr-2 h-4 w-4" />
                     Upload File A
                 </Button>
-                <Button variant="ghost" size="sm" onClick={() => handleFullCopy('left')}>
-                    <Copy className="mr-2 h-4 w-4" />
-                    Copy all from right
-                </Button>
+                <div className="flex gap-2">
+                    <Button variant="ghost" size="sm" onClick={() => handleFullCopy('left')}>
+                        <Copy className="mr-2 h-4 w-4" />
+                        Copy from right
+                    </Button>
+                    <Button variant="outline" size="sm" onClick={() => handleSave(fileA, fileAName)}>
+                        <Download className="mr-2 h-4 w-4" />
+                        Save File
+                    </Button>
+                </div>
             </div>
             <Textarea
               value={fileA}
@@ -241,15 +279,21 @@ export default function TextComparison() {
           </div>
           <div className="flex flex-col gap-2">
             <input type="file" ref={fileBInputRef} style={{display: 'none'}} onChange={handleFileBUpload} />
-             <div className="flex justify-between items-center">
+             <div className="flex justify-between items-center flex-wrap gap-2">
                 <Button variant="outline" onClick={() => fileBInputRef.current?.click()}>
                     <Upload className="mr-2 h-4 w-4" />
                     Upload File B
                 </Button>
-                 <Button variant="ghost" size="sm" onClick={() => handleFullCopy('right')}>
-                    <Copy className="mr-2 h-4 w-4" />
-                    Copy all from left
-                </Button>
+                 <div className="flex gap-2">
+                    <Button variant="ghost" size="sm" onClick={() => handleFullCopy('right')}>
+                        <Copy className="mr-2 h-4 w-4" />
+                        Copy from left
+                    </Button>
+                     <Button variant="outline" size="sm" onClick={() => handleSave(fileB, fileBName)}>
+                        <Download className="mr-2 h-4 w-4" />
+                        Save File
+                    </Button>
+                </div>
             </div>
              <Textarea
               value={fileB}
