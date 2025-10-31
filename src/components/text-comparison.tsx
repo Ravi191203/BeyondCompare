@@ -87,7 +87,11 @@ const diff = (a: string[], b: string[]): DiffLine[] => {
   return finalDiff;
 };
 
-export default function TextComparison() {
+type TextComparisonProps = {
+  initialFiles?: { fileA: File | null; fileB: File | null } | null;
+};
+
+export default function TextComparison({ initialFiles }: TextComparisonProps) {
   const [history, setHistory] = useState<{fileA: string, fileB: string}[]>([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
 
@@ -103,28 +107,45 @@ export default function TextComparison() {
   const [fileBName, setFileBName] = useState('file_b.txt');
 
   useEffect(() => {
-    const storedA = sessionStorage.getItem('textComparisonA');
-    const storedB = sessionStorage.getItem('textComparisonB');
-    const storedAName = sessionStorage.getItem('textComparisonAName');
-    const storedBName = sessionStorage.getItem('textComparisonBName');
-    
-    const initialHistory = [{
-        fileA: storedA || '// Upload or paste File A',
-        fileB: storedB || '// Upload or paste File B'
-    }];
-    setHistory(initialHistory);
-    setHistoryIndex(0);
-    if(storedAName) setFileAName(storedAName);
-    if(storedBName) setFileBName(storedBName);
+    const loadFromSession = async () => {
+      if (initialFiles) {
+        const textA = initialFiles.fileA ? await initialFiles.fileA.text() : '// File does not exist';
+        const textB = initialFiles.fileB ? await initialFiles.fileB.text() : '// File does not exist';
+        const nameA = initialFiles.fileA ? initialFiles.fileA.name : 'file_a.txt';
+        const nameB = initialFiles.fileB ? initialFiles.fileB.name : 'file_b.txt';
+        
+        setFileAName(nameA);
+        setFileBName(nameB);
+        const newHistory = [{ fileA: textA, fileB: textB }];
+        setHistory(newHistory);
+        setHistoryIndex(0);
 
-  }, []);
+      } else {
+          const storedA = sessionStorage.getItem('textComparisonA');
+          const storedB = sessionStorage.getItem('textComparisonB');
+          const storedAName = sessionStorage.getItem('textComparisonAName');
+          const storedBName = sessionStorage.getItem('textComparisonBName');
+          
+          const initialHistory = [{
+              fileA: storedA || '// Upload or paste File A',
+              fileB: storedB || '// Upload or paste File B'
+          }];
+          setHistory(initialHistory);
+          setHistoryIndex(0);
+          if(storedAName) setFileAName(storedAName);
+          if(storedBName) setFileBName(storedBName);
+      }
+    };
+    loadFromSession();
+
+  }, [initialFiles]);
 
   useEffect(() => {
-    if(fileA) {
+    if (fileA) {
         sessionStorage.setItem('textComparisonA', fileA);
         sessionStorage.setItem('textComparisonAName', fileAName);
     }
-    if(fileB) {
+    if (fileB) {
         sessionStorage.setItem('textComparisonB', fileB);
         sessionStorage.setItem('textComparisonBName', fileBName);
     }
@@ -164,21 +185,21 @@ export default function TextComparison() {
       const rightText = line.rightText ?? '';
       if(line.leftNum !== undefined && line.rightNum !== undefined) { // modification
         newA[line.leftNum - 1] = rightText;
-      } else if (line.leftNum === undefined) { // addition
-        const insertAt = line.rightNum !== undefined ? Math.min(line.rightNum-1, newA.length) : newA.length;
+      } else if (line.leftNum === undefined) { // addition, so we are inserting into A
+        const insertAt = line.rightNum !== undefined ? Math.min(line.rightNum - 1, newA.length) : newA.length;
         newA.splice(insertAt, 0, rightText);
-      } else { // was deletion, now we undo it (which is an add on the other side but here we just restore it)
-        newA.splice(line.leftNum - 1, 1);
+      } else { // deletion from A, so we are undeleting it (by re-adding)
+        newA.splice(line.leftNum - 1, 0, line.leftText ?? '');
       }
     } else { // copy left to right
       const leftText = line.leftText ?? '';
       if(line.leftNum !== undefined && line.rightNum !== undefined) { // modification
         newB[line.rightNum - 1] = leftText;
-      } else if (line.rightNum === undefined) { // deletion
+      } else if (line.rightNum === undefined) { // deletion from A, now adding to B
         const insertAt = line.leftNum !== undefined ? Math.min(line.leftNum-1, newB.length) : newB.length;
         newB.splice(insertAt, 0, leftText);
-      } else { // was addition, now we undo it (which is a delete on this side)
-        newB.splice(line.rightNum - 1, 1);
+      } else { // addition to B, so we are undeleting it (by re-adding)
+         newB.splice(line.rightNum-1, 0, line.rightText ?? '');
       }
     }
     updateState(newA.join('\n'), newB.join('\n'));

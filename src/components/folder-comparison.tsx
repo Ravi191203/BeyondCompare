@@ -3,55 +3,51 @@
 import { ChangeEvent, useRef, useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Upload, File, FilePlus, FileMinus, FileDiff, ArrowLeft, ArrowRight, Trash2 } from 'lucide-react';
+import { Upload, File, FilePlus, FileMinus, FileDiff, ArrowLeft, ArrowRight, Trash2, Folder as FolderIcon, FolderOpen } from 'lucide-react';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+
 
 type FileStatus = 'added' | 'deleted' | 'modified' | 'unchanged';
 
-type FileEntry = {
+type TreeNode = {
   name: string;
+  path: string;
+  type: 'file' | 'folder';
   status: FileStatus;
+  children?: TreeNode[];
+  file?: File;
 };
 
 // A simplified representation of a file that is JSON-serializable
 type StorableFile = {
-    name: string;
+    relativePath: string;
     content: string; // base64 encoded
     type: string;
     lastModified: number;
 }
 
 const fileToStorable = async (file: File): Promise<StorableFile> => {
-  const reader = new FileReader();
-  return new Promise((resolve, reject) => {
-    reader.onload = (event) => {
-      const result = event.target?.result as string;
-      // result is data:...,base64,..... - we want only the base64 part
-      const content = result.substring(result.indexOf(',') + 1);
-      resolve({
-        name: file.name,
-        content: content,
-        type: file.type,
-        lastModified: file.lastModified,
-      });
+    const content = await file.text();
+    return {
+      // @ts-ignore
+      relativePath: file.webkitRelativePath || file.name,
+      content: btoa(unescape(encodeURIComponent(content))),
+      type: file.type,
+      lastModified: file.lastModified,
     };
-    reader.onerror = (error) => reject(error);
-    reader.readAsDataURL(file);
-  });
 };
 
 const storableToFile = (storable: StorableFile): File => {
-    const byteString = atob(storable.content);
-    const ab = new ArrayBuffer(byteString.length);
-    const ia = new Uint8Array(ab);
-    for (let i = 0; i < byteString.length; i++) {
-        ia[i] = byteString.charCodeAt(i);
-    }
-    const blob = new Blob([ab], { type: storable.type });
-    return new File([blob], storable.name, { lastModified: storable.lastModified });
+    const decodedContent = decodeURIComponent(escape(atob(storable.content)));
+    const blob = new Blob([decodedContent], { type: storable.type });
+    const file = new File([blob], storable.relativePath.split('/').pop() || '', { lastModified: storable.lastModified });
+    // @ts-ignore
+    file.webkitRelativePath = storable.relativePath;
+    return file;
 }
 
 const isTextFile = (file: File) => {
-  return file.type.startsWith('text/') || file.type === 'application/json' || file.type === 'application/xml';
+  return file.type.startsWith('text/') || file.type === 'application/json' || file.type === 'application/xml' || !file.type;
 }
 
 const areBuffersEqual = (buf1: ArrayBuffer, buf2: ArrayBuffer) => {
@@ -64,71 +60,167 @@ const areBuffersEqual = (buf1: ArrayBuffer, buf2: ArrayBuffer) => {
   return true;
 };
 
-const FileIcon = ({ status }: { status: string }) => {
-  switch (status) {
-    case 'added':
-      return <FilePlus className="h-5 w-5 text-accent" />;
-    case 'deleted':
-      return <FileMinus className="h-5 w-5 text-destructive" />;
-    case 'modified':
-      return <FileDiff className="h-5 w-5 text-blue-500" />;
-    default:
-      return <File className="h-5 w-5 text-muted-foreground" />;
-  }
+const buildFileTree = (files: File[], status: FileStatus): TreeNode => {
+  const root: TreeNode = { name: 'root', path: '', type: 'folder', status: 'unchanged', children: [] };
+
+  files.forEach(file => {
+    // @ts-ignore
+    const path = file.webkitRelativePath || file.name;
+    const parts = path.split('/');
+    let currentNode = root;
+
+    parts.forEach((part, index) => {
+      let childNode = currentNode.children?.find(child => child.name === part);
+
+      if (!childNode) {
+        const isLastPart = index === parts.length - 1;
+        childNode = {
+          name: part,
+          path: parts.slice(0, index + 1).join('/'),
+          type: isLastPart ? 'file' : 'folder',
+          status,
+          children: isLastPart ? undefined : [],
+          file: isLastPart ? file : undefined,
+        };
+        currentNode.children?.push(childNode);
+      }
+      if (childNode.type === 'folder'){
+        currentNode = childNode;
+      }
+    });
+  });
+
+  return root;
 };
 
-const FileItem = ({ name, status, onCopy }: { name: string; status: FileStatus; onCopy: (direction: 'left' | 'right') => void; }) => {
-  let bgClass = '';
-  let textClass = '';
-  switch (status) {
-    case 'added':
-      bgClass = 'bg-accent/10';
-      break;
-    case 'deleted':
-      bgClass = 'bg-destructive/10';
-      textClass = 'line-through opacity-70';
-      break;
-    case 'modified':
-      bgClass = 'bg-blue-500/10';
-      break;
-    default:
-      bgClass = '';
+const mergeTrees = (treeA: TreeNode, treeB: TreeNode): TreeNode => {
+    const mergedRoot: TreeNode = { name: 'root', path: '', type: 'folder', status: 'unchanged', children: [] };
+    const allPaths = new Set([...(treeA.children || []).map(c => c.path), ...(treeB.children || []).map(c => c.path)]);
+    
+    const findNode = (tree: TreeNode, path: string): TreeNode | undefined => {
+        const parts = path.split('/');
+        let current = tree;
+        for (const part of parts) {
+            const found = current.children?.find(c => c.name === part);
+            if (!found) return undefined;
+            if (found.path === path) return found;
+             if (found.type === 'folder'){
+                current = found;
+            }
+        }
+        return undefined;
+    }
+
+    allPaths.forEach(path => {
+        const nodeA = findNode(treeA, path);
+        const nodeB = findNode(treeB, path);
+
+        if (nodeA && !nodeB) {
+            // Deleted
+            const deletedNode: TreeNode = { ...nodeA, status: 'deleted' };
+            mergedRoot.children?.push(deletedNode);
+        } else if (!nodeA && nodeB) {
+            // Added
+            const addedNode: TreeNode = { ...nodeB, status: 'added' };
+            mergedRoot.children?.push(addedNode);
+        } else if (nodeA && nodeB) {
+            // Potentially modified or unchanged
+            if (nodeA.type === 'folder') {
+                const mergedChildren = mergeTrees(nodeA, nodeB);
+                let folderStatus: FileStatus = 'unchanged';
+                const checkStatus = (node: TreeNode) => {
+                    if (node.status !== 'unchanged') folderStatus = 'modified';
+                    node.children?.forEach(checkStatus);
+                }
+                mergedChildren.children?.forEach(checkStatus);
+                
+                mergedRoot.children?.push({ ...nodeA, status: folderStatus, children: mergedChildren.children });
+            } else {
+                 mergedRoot.children?.push({ ...nodeA, status: 'modified', file: nodeA.file }); // placeholder for async check
+            }
+        }
+    });
+
+    return mergedRoot;
+}
+
+
+const TreeView = ({ nodes, onCopy, onCompareFile, side }: { nodes: TreeNode[], onCopy: (path: string, direction: 'left' | 'right') => void, onCompareFile: (path: string) => void, side: 'left' | 'right' }) => {
+  if (!nodes || nodes.length === 0) {
+    return <div className="p-2 text-muted-foreground text-sm">No files or folders.</div>;
   }
 
+  const getStatusClasses = (status: FileStatus) => {
+    switch (status) {
+      case 'added': return 'bg-accent/10';
+      case 'deleted': return 'bg-destructive/10';
+      case 'modified': return 'bg-blue-500/10';
+      default: return '';
+    }
+  };
+  
+  const getIcon = (node: TreeNode, isOpen: boolean) => {
+    if (node.type === 'folder') {
+      return isOpen ? <FolderOpen className="h-5 w-5 text-yellow-500" /> : <FolderIcon className="h-5 w-5 text-yellow-500" />;
+    }
+    switch (node.status) {
+      case 'added': return <FilePlus className="h-5 w-5 text-accent" />;
+      case 'deleted': return <FileMinus className="h-5 w-5 text-destructive" />;
+      case 'modified': return <FileDiff className="h-5 w-5 text-blue-500" />;
+      default: return <File className="h-5 w-5 text-muted-foreground" />;
+    }
+  };
+
+
   return (
-    <div className={`flex items-center gap-3 p-2 rounded-md ${bgClass} group`}>
-      <FileIcon status={status} />
-      <span className={`flex-1 truncate ${textClass}`}>{name}</span>
-      <div className="opacity-0 group-hover:opacity-100 transition-opacity">
-        {status === 'added' && (
-          <Button size="icon" variant="ghost" className="h-6 w-6" onClick={() => onCopy('left')}>
-            <ArrowLeft className="h-4 w-4" />
-          </Button>
-        )}
-        {status === 'deleted' && (
-          <Button size="icon" variant="ghost" className="h-6 w-6" onClick={() => onCopy('right')}>
-            <ArrowRight className="h-4 w-4" />
-          </Button>
-        )}
-        {status === 'modified' && (
-          <>
-            <Button size="icon" variant="ghost" className="h-6 w-6" onClick={() => onCopy('left')}>
-                <ArrowLeft className="h-4 w-4" />
-            </Button>
-            <Button size="icon" variant="ghost" className="h-6 w-6" onClick={() => onCopy('right')}>
-                <ArrowRight className="h-4 w-4" />
-            </Button>
-          </>
-        )}
-      </div>
+    <div className="space-y-1">
+      {nodes.map(node => (
+        <div key={node.path}>
+          {node.type === 'folder' ? (
+            <Collapsible>
+              <div className={`flex items-center gap-2 p-1 rounded-md group ${getStatusClasses(node.status)}`}>
+                <CollapsibleTrigger asChild>
+                    <button className="flex items-center gap-2 flex-1 text-left">
+                        {(isOpen) => getIcon(node, isOpen)}
+                        <span className="truncate">{node.name}</span>
+                    </button>
+                </CollapsibleTrigger>
+              </div>
+              <CollapsibleContent className="pl-6 border-l border-dashed ml-2">
+                <TreeView nodes={node.children || []} onCopy={onCopy} onCompareFile={onCompareFile} side={side} />
+              </CollapsibleContent>
+            </Collapsible>
+          ) : (
+            <div className={`flex items-center gap-2 p-1 rounded-md group ${getStatusClasses(node.status)}`}>
+               {getIcon(node, false)}
+               <button onClick={() => onCompareFile(node.path)} className="flex-1 truncate text-left">
+                <span className={`${node.status === 'deleted' ? 'line-through opacity-70' : ''}`}>{node.name}</span>
+               </button>
+               <div className="opacity-0 group-hover:opacity-100 transition-opacity">
+                {((side === 'right' && (node.status === 'added' || node.status === 'modified')) || (side === 'left' && node.status === 'deleted')) && (
+                  <Button size="icon" variant="ghost" className="h-6 w-6" onClick={() => onCopy(node.path, 'left')} title="Copy to Left">
+                    <ArrowLeft className="h-4 w-4" />
+                  </Button>
+                )}
+                {((side === 'left' && (node.status === 'deleted' || node.status === 'modified')) || (side === 'right' && node.status === 'added')) && (
+                  <Button size="icon" variant="ghost" className="h-6 w-6" onClick={() => onCopy(node.path, 'right')} title="Copy to Right">
+                    <ArrowRight className="h-4 w-4" />
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      ))}
     </div>
   );
 };
 
-export default function FolderComparison() {
+
+export default function FolderComparison({ onCompareFile }: { onCompareFile: (fileA: File | null, fileB: File | null) => void }) {
   const [folderA, setFolderA] = useState<File[]>([]);
   const [folderB, setFolderB] = useState<File[]>([]);
-  const [comparison, setComparison] = useState<FileEntry[]>([]);
+  const [comparisonTree, setComparisonTree] = useState<TreeNode | null>(null);
   const [folderAName, setFolderAName] = useState('folder-a');
   const [folderBName, setFolderBName] = useState('folder-b');
   const [filter, setFilter] = useState<'all' | 'diff'>('all');
@@ -137,30 +229,33 @@ export default function FolderComparison() {
   const fileInputBRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    try {
-        const storedA = sessionStorage.getItem('folderComparisonA');
-        const storedB = sessionStorage.getItem('folderComparisonB');
-
-        if(storedA) {
-            const parsedA: StorableFile[] = JSON.parse(storedA);
-            const filesA = parsedA.map(storableToFile);
-            setFolderA(filesA);
-            if (filesA.length > 0) setFolderAName(sessionStorage.getItem('folderComparisonAName') || 'folder-a');
+    const loadFolders = async () => {
+        try {
+            const storedA = sessionStorage.getItem('folderComparisonA');
+            const storedB = sessionStorage.getItem('folderComparisonB');
+    
+            if(storedA) {
+                const parsedA: StorableFile[] = JSON.parse(storedA);
+                const filesA = parsedA.map(storableToFile);
+                setFolderA(filesA);
+                if (filesA.length > 0) setFolderAName(sessionStorage.getItem('folderComparisonAName') || 'folder-a');
+            }
+    
+            if(storedB) {
+                const parsedB: StorableFile[] = JSON.parse(storedB);
+                const filesB = parsedB.map(storableToFile);
+                setFolderB(filesB);
+                if (filesB.length > 0) setFolderBName(sessionStorage.getItem('folderComparisonBName') || 'folder-b');
+            }
+        } catch (error) {
+            console.error("Failed to load files from session storage:", error);
+            sessionStorage.removeItem('folderComparisonA');
+            sessionStorage.removeItem('folderComparisonB');
+            sessionStorage.removeItem('folderComparisonAName');
+            sessionStorage.removeItem('folderComparisonBName');
         }
-
-        if(storedB) {
-            const parsedB: StorableFile[] = JSON.parse(storedB);
-            const filesB = parsedB.map(storableToFile);
-            setFolderB(filesB);
-            if (filesB.length > 0) setFolderBName(sessionStorage.getItem('folderComparisonBName') || 'folder-b');
-        }
-    } catch (error) {
-        console.error("Failed to load files from session storage:", error);
-        sessionStorage.removeItem('folderComparisonA');
-        sessionStorage.removeItem('folderComparisonB');
-        sessionStorage.removeItem('folderComparisonAName');
-        sessionStorage.removeItem('folderComparisonBName');
-    }
+    };
+    loadFolders();
   }, []);
 
   useEffect(() => {
@@ -194,7 +289,9 @@ export default function FolderComparison() {
       const fileArray = Array.from(files);
       setter(fileArray);
       const firstFile = files[0];
+      // @ts-ignore
       if (firstFile.webkitRelativePath) {
+        // @ts-ignore
         nameSetter(firstFile.webkitRelativePath.split('/')[0]);
       } else {
         nameSetter(files.length > 1 ? 'multiple-files' : firstFile.name);
@@ -203,84 +300,79 @@ export default function FolderComparison() {
   };
 
   const compareFolders = async (filesA: File[], filesB: File[]) => {
-    if (filesA.length === 0 && filesB.length === 0) {
-        setComparison([]);
-        return;
-    }
-    const fileMapA = new Map(filesA.map((f) => [f.name, f]));
-    const fileMapB = new Map(filesB.map((f) => [f.name, f]));
-    const allFileNames = new Set([...fileMapA.keys(), ...fileMapB.keys()]);
+    const treeA = buildFileTree(filesA, 'deleted');
+    const treeB = buildFileTree(filesB, 'added');
+    
+    const fileMapA = new Map(filesA.map(f => [(f as any).webkitRelativePath || f.name, f]));
+    const fileMapB = new Map(filesB.map(f => [(f as any).webkitRelativePath || f.name, f]));
 
-    const newComparison: FileEntry[] = [];
+    const mergedTree = mergeTrees(treeA, treeB);
 
-    for (const name of allFileNames) {
-      const inA = fileMapA.has(name);
-      const inB = fileMapB.has(name);
-
-      if (inA && inB) {
-        const fileA = fileMapA.get(name)!;
-        const fileB = fileMapB.get(name)!;
-
-        if (fileA.size !== fileB.size) {
-            newComparison.push({ name, status: 'modified' });
-            continue;
-        }
-        
-        if (isTextFile(fileA) && isTextFile(fileB)) {
-            try {
-              const contentA = await fileA.text();
-              const contentB = await fileB.text();
-              if (contentA !== contentB) {
-                  newComparison.push({ name, status: 'modified' });
-              } else {
-                  newComparison.push({ name, status: 'unchanged' });
-              }
-            } catch (e) {
-               newComparison.push({ name, status: 'modified' }); // Fallback for files that look like text but aren't
-            }
-        } else {
-            const bufferA = await fileA.arrayBuffer();
-            const bufferB = await fileB.arrayBuffer();
-            if (!areBuffersEqual(bufferA, bufferB)) {
-                newComparison.push({ name, status: 'modified' });
+    const updateStatuses = async (node: TreeNode) => {
+        if (node.status === 'modified' && node.type === 'file') {
+            const fileA = fileMapA.get(node.path)!;
+            const fileB = fileMapB.get(node.path)!;
+             if (fileA.size !== fileB.size) {
+                node.status = 'modified';
+            } else if (isTextFile(fileA) && isTextFile(fileB)) {
+                try {
+                    const contentA = await fileA.text();
+                    const contentB = await fileB.text();
+                    node.status = contentA === contentB ? 'unchanged' : 'modified';
+                } catch {
+                    node.status = 'modified';
+                }
             } else {
-                newComparison.push({ name, status: 'unchanged' });
+                try {
+                    const bufferA = await fileA.arrayBuffer();
+                    const bufferB = await fileB.arrayBuffer();
+                    node.status = areBuffersEqual(bufferA, bufferB) ? 'unchanged' : 'modified';
+                } catch {
+                    node.status = 'modified';
+                }
             }
         }
-      } else if (inA) {
-        newComparison.push({ name, status: 'deleted' });
-      } else {
-        newComparison.push({ name, status: 'added' });
-      }
-    }
+        if (node.children) {
+            for (const child of node.children) {
+                await updateStatuses(child);
+            }
+             if (node.type === 'folder') {
+                const hasChanges = node.children.some(child => child.status !== 'unchanged');
+                if (hasChanges) {
+                    node.status = 'modified';
+                } else {
+                    node.status = 'unchanged';
+                }
+            }
+        }
+    };
 
-    setComparison(newComparison.sort((a,b) => a.name.localeCompare(b.name)));
+    await updateStatuses(mergedTree);
+    setComparisonTree(mergedTree);
   };
-
-  const handleCopy = (fileName: string, direction: 'left' | 'right') => {
+  
+  const handleCopy = (path: string, direction: 'left' | 'right') => {
     let newA = [...folderA];
     let newB = [...folderB];
     
     if (direction === 'left') { // copy from B to A
-        const fileToCopy = folderB.find(f => f.name === fileName);
+        const fileToCopy = folderB.find(f => ((f as any).webkitRelativePath || f.name) === path);
         if (fileToCopy) {
-            const existingIndex = newA.findIndex(f => f.name === fileName);
+            const existingIndex = newA.findIndex(f => ((f as any).webkitRelativePath || f.name) === path);
             if (existingIndex !== -1) {
                 newA[existingIndex] = fileToCopy;
             } else {
                 newA.push(fileToCopy);
-                newA.sort((a,b) => a.name.localeCompare(b.name));
             }
         }
     } else { // copy from A to B
-        const fileToCopy = folderA.find(f => f.name === fileName);
+        const fileToCopy = folderA.find(f => ((f as any).webkitRelativePath || f.name) === path);
         if(fileToCopy) {
-            const existingIndex = newB.findIndex(f => f.name === fileName);
+            const existingIndex = newB.findIndex(f => ((f as any).webkitRelativePath || f.name) === path);
             if(existingIndex !== -1) {
                 newB[existingIndex] = fileToCopy;
             } else {
                 newB.push(fileToCopy);
-                newB.sort((a,b) => a.name.localeCompare(b.name));
             }
         }
     }
@@ -288,12 +380,22 @@ export default function FolderComparison() {
     setFolderB(newB);
   }
 
+  const handleCompareFileClick = (path: string) => {
+    const fileA = folderA.find(f => ((f as any).webkitRelativePath || f.name) === path) || null;
+    const fileB = folderB.find(f => ((f as any).webkitRelativePath || f.name) === path) || null;
+    if (fileA && !isTextFile(fileA) || fileB && !isTextFile(fileB)) {
+        alert("Cannot compare binary files in the text editor.");
+        return;
+    }
+    onCompareFile(fileA, fileB);
+  };
+
   const handleClear = () => {
     setFolderA([]);
     setFolderB([]);
     setFolderAName('folder-a');
     setFolderBName('folder-b');
-    setComparison([]);
+    setComparisonTree(null);
     sessionStorage.removeItem('folderComparisonA');
     sessionStorage.removeItem('folderComparisonB');
     sessionStorage.removeItem('folderComparisonAName');
@@ -302,11 +404,42 @@ export default function FolderComparison() {
     if (fileInputBRef.current) fileInputBRef.current.value = '';
   };
 
+  const filterTree = (node: TreeNode, currentFilter: 'all' | 'diff'): TreeNode | null => {
+    if (currentFilter === 'all') return node;
 
-  const filteredComparison =
-    filter === 'diff'
-      ? comparison.filter((f) => f.status !== 'unchanged')
-      : comparison;
+    if (node.status !== 'unchanged') {
+        if (node.type === 'folder' && node.children) {
+            const filteredChildren = node.children.map(child => filterTree(child, currentFilter)).filter(Boolean) as TreeNode[];
+            return { ...node, children: filteredChildren };
+        }
+        return node;
+    }
+    // If a folder is unchanged, we still need to check its children
+    if (node.type === 'folder' && node.children) {
+        const filteredChildren = node.children.map(child => filterTree(child, currentFilter)).filter(Boolean) as TreeNode[];
+        if (filteredChildren.length > 0) {
+            return { ...node, status: 'modified', children: filteredChildren };
+        }
+    }
+
+    return null;
+  }
+  
+  const getVisibleNodes = (tree: TreeNode | null, side: 'left' | 'right') => {
+    if (!tree) return [];
+    
+    const filteredRoot = filterTree(tree, filter);
+    if (!filteredRoot) return [];
+
+    return filteredRoot.children?.filter(node => {
+      if (side === 'left') return node.status !== 'added';
+      if (side === 'right') return node.status !== 'deleted';
+      return true;
+    }) || [];
+  };
+
+  const leftNodes = getVisibleNodes(comparisonTree, 'left');
+  const rightNodes = getVisibleNodes(comparisonTree, 'right');
 
   return (
     <Card>
@@ -343,12 +476,8 @@ export default function FolderComparison() {
               <CardHeader>
                 <CardTitle className="text-lg font-medium">{folderAName}</CardTitle>
               </CardHeader>
-              <CardContent className="space-y-2 font-mono text-sm">
-                {filteredComparison
-                  .filter((f) => f.status !== 'added')
-                  .map((file) => (
-                    <FileItem key={file.name + '-a'} {...file} onCopy={(dir) => handleCopy(file.name, dir)} />
-                  ))}
+              <CardContent className="font-mono text-sm">
+                 <TreeView nodes={leftNodes} onCopy={handleCopy} onCompareFile={handleCompareFileClick} side="left" />
               </CardContent>
             </Card>
           </div>
@@ -371,12 +500,8 @@ export default function FolderComparison() {
               <CardHeader>
                 <CardTitle className="text-lg font-medium">{folderBName}</CardTitle>
               </CardHeader>
-              <CardContent className="space-y-2 font-mono text-sm">
-                 {filteredComparison
-                  .filter((f) => f.status !== 'deleted')
-                  .map((file) => (
-                    <FileItem key={file.name + '-b'} {...file} onCopy={(dir) => handleCopy(file.name, dir)}/>
-                  ))}
+              <CardContent className="font-mono text-sm">
+                 <TreeView nodes={rightNodes} onCopy={handleCopy} onCompareFile={handleCompareFileClick} side="right" />
               </CardContent>
             </Card>
           </div>
