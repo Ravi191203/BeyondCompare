@@ -101,6 +101,7 @@ const buildFileTree = (files: File[], status: FileStatus): TreeNode => {
         };
         currentNode.children?.push(childNode);
       }
+      
       if (childNode.type === 'folder'){
         currentNode = childNode;
       }
@@ -110,20 +111,18 @@ const buildFileTree = (files: File[], status: FileStatus): TreeNode => {
   return root;
 };
 
+
 const mergeTrees = (treeA: TreeNode, treeB: TreeNode): TreeNode => {
     const mergedRoot: TreeNode = { name: 'root', path: '', type: 'folder', status: 'unchanged', children: [] };
     const allPaths = new Set([...(treeA.children || []).map(c => c.path), ...(treeB.children || []).map(c => c.path)]);
     
     const findNode = (tree: TreeNode, path: string): TreeNode | undefined => {
-        const parts = path.split('/');
-        let current = tree;
-        for (const part of parts) {
-            if (!current.children) return undefined;
-            const found = current.children.find(c => c.name === part);
-            if (!found) return undefined;
-            if (found.path === path) return found;
-             if (found.type === 'folder'){
-                current = found;
+        if (!tree.children) return undefined;
+        for (const child of tree.children) {
+            if (child.path === path) return child;
+            if (path.startsWith(child.path + '/')) {
+                const found = findNode(child, path);
+                if (found) return found;
             }
         }
         return undefined;
@@ -150,6 +149,7 @@ const mergeTrees = (treeA: TreeNode, treeB: TreeNode): TreeNode => {
         }
       }
       current.children?.push(node);
+      current.children?.sort((a,b) => (a.type.localeCompare(b.type)) || a.name.localeCompare(b.name));
     };
 
     allPaths.forEach(path => {
@@ -166,7 +166,7 @@ const mergeTrees = (treeA: TreeNode, treeB: TreeNode): TreeNode => {
             recursiveAdd(addedNode, mergedRoot);
         } else if (nodeA && nodeB) {
             // Potentially modified or unchanged
-            if (nodeA.type === 'folder') {
+            if (nodeA.type === 'folder' && nodeB.type === 'folder') {
                 const mergedChildren = mergeTrees(nodeA, nodeB);
                 let folderStatus: FileStatus = 'unchanged';
                 const checkStatus = (node: TreeNode) => {
@@ -178,16 +178,15 @@ const mergeTrees = (treeA: TreeNode, treeB: TreeNode): TreeNode => {
                  const folderNode: TreeNode = { ...nodeA, status: folderStatus, children: mergedChildren.children };
                  recursiveAdd(folderNode, mergedRoot);
 
-            } else {
+            } else if (nodeA.type === 'file' && nodeB.type === 'file') {
                  recursiveAdd({ ...nodeA, status: 'modified', file: nodeA.file }, mergedRoot); // placeholder for async check
             }
         }
     });
 
-    // sort children
     const sortChildren = (node: TreeNode) => {
         if(node.children) {
-            node.children.sort((a,b) => a.name.localeCompare(b.name));
+            node.children.sort((a,b) => (a.type.localeCompare(b.type)) || a.name.localeCompare(b.name));
             node.children.forEach(sortChildren);
         }
     };
@@ -195,14 +194,6 @@ const mergeTrees = (treeA: TreeNode, treeB: TreeNode): TreeNode => {
 
     return mergedRoot;
 }
-
-const FileDiffButton = ({ path, onCompareFile }: { path: string, onCompareFile: (path: string) => void }) => {
-    const handleClick = (e: React.MouseEvent) => {
-        e.stopPropagation();
-        onCompareFile(path);
-    };
-    return <button onClick={handleClick} className="flex-1 truncate text-left" />;
-};
 
 
 const TreeView = ({ nodes, onCopy, onCompareFile, side }: { nodes: TreeNode[], onCopy: (path: string, direction: 'left' | 'right') => void, onCompareFile: (path: string) => void, side: 'left' | 'right' }) => {
@@ -232,7 +223,7 @@ const TreeView = ({ nodes, onCopy, onCompareFile, side }: { nodes: TreeNode[], o
   };
 
   const handleNodeClick = (e: React.MouseEvent, node: TreeNode) => {
-    if (node.type === 'file') {
+    if (node.type === 'file' && node.status !== 'unchanged') {
       e.preventDefault(); // prevent collapsible from toggling
       onCompareFile(node.path);
     }
@@ -257,11 +248,10 @@ const TreeView = ({ nodes, onCopy, onCompareFile, side }: { nodes: TreeNode[], o
               </CollapsibleContent>
             </Collapsible>
           ) : (
-            <div className={`flex items-center gap-2 p-1 rounded-md group ${getStatusClasses(node.status)}`} onClick={(e) => handleNodeClick(e, node)}>
+            <div className={`flex items-center gap-2 p-1 rounded-md group ${getStatusClasses(node.status)} ${node.status !== 'unchanged' ? 'cursor-pointer' : ''}`} onClick={(e) => handleNodeClick(e, node)}>
                {getIcon(node, false)}
-               <button onClick={(e) => { e.preventDefault(); onCompareFile(node.path); }} className="flex-1 truncate text-left cursor-pointer">
-                 <span className={`${node.status === 'deleted' ? 'line-through opacity-70' : ''}`}>{node.name}</span>
-               </button>
+                 <span className={`truncate ${node.status === 'deleted' ? 'line-through opacity-70' : ''}`}>{node.name}</span>
+               <div className="flex-1"></div>
                <div className="opacity-0 group-hover:opacity-100 transition-opacity">
                 {((side === 'right' && (node.status === 'added' || node.status === 'modified'))) && (
                   <Button size="icon" variant="ghost" className="h-6 w-6" onClick={(e) => { e.stopPropagation(); onCopy(node.path, 'left');}} title="Copy to Left">
@@ -346,19 +336,23 @@ export default function FolderComparison({ onCompareFile }: { onCompareFile: (fi
               const storableA = await Promise.all(folderA.map(fileToStorable));
               sessionStorage.setItem('folderComparisonA', JSON.stringify(storableA));
               sessionStorage.setItem('folderComparisonAName', folderAName);
+            } else {
+                sessionStorage.removeItem('folderComparisonA');
+                sessionStorage.removeItem('folderComparisonAName');
             }
             if (folderB.length > 0) {
               const storableB = await Promise.all(folderB.map(fileToStorable));
               sessionStorage.setItem('folderComparisonB', JSON.stringify(storableB));
               sessionStorage.setItem('folderComparisonBName', folderBName);
+            } else {
+                sessionStorage.removeItem('folderComparisonB');
+                sessionStorage.removeItem('folderComparisonBName');
             }
         } catch (error) {
             console.error("Failed to save files to session storage:", error);
         }
     };
-    if (folderA.length > 0 || folderB.length > 0) {
-        saveFolders();
-    }
+    saveFolders();
 
   }, [folderA, folderB, folderAName, folderBName]);
 
@@ -428,11 +422,10 @@ export default function FolderComparison({ onCompareFile }: { onCompareFile: (fi
                 if (hasChanges) {
                     node.status = 'modified';
                 } else {
-                    // Check if the folder itself was added or deleted
-                    const inA = fileMapA.has(node.path + '/');
-                    const inB = fileMapB.has(node.path + '/');
-                    if (inA && !inB) node.status = 'deleted';
-                    else if (!inA && inB) node.status = 'added';
+                    const pathA = treeA.children?.some(c => c.path === node.path)
+                    const pathB = treeB.children?.some(c => c.path === node.path)
+                    if (pathA && !pathB) node.status = 'deleted';
+                    else if (!pathA && pathB) node.status = 'added';
                     else node.status = 'unchanged';
                 }
             }
@@ -497,10 +490,6 @@ export default function FolderComparison({ onCompareFile }: { onCompareFile: (fi
     setFolderAName('folder-a');
     setFolderBName('folder-b');
     setComparisonTree(null);
-    sessionStorage.removeItem('folderComparisonA');
-    sessionStorage.removeItem('folderComparisonB');
-    sessionStorage.removeItem('folderComparisonAName');
-    sessionStorage.removeItem('folderComparisonBName');
     if (fileInputARef.current) fileInputARef.current.value = '';
     if (fileInputBRef.current) fileInputBRef.current.value = '';
   };
