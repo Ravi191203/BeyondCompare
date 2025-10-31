@@ -3,7 +3,7 @@
 import { ChangeEvent, useRef, useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Upload, File, FilePlus, FileMinus, FileDiff, ArrowLeft, ArrowRight, Trash2, Folder as FolderIcon, FolderOpen } from 'lucide-react';
+import { Upload, File as FileIcon, FilePlus, FileMinus, FileDiff, ArrowLeft, ArrowRight, Trash2, Folder as FolderIcon, FolderOpen } from 'lucide-react';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import DiffViewer from '@/components/diff-viewer';
@@ -246,7 +246,7 @@ const TreeView = ({ nodes, onCopy, onCompareFile, side }: { nodes: TreeNode[], o
       case 'added': return <FilePlus className="h-5 w-5 text-green-500" />;
       case 'deleted': return <FileMinus className="h-5 w-5 text-red-500" />;
       case 'modified': return <FileDiff className="h-5 w-5 text-blue-500" />;
-      default: return <File className="h-5 w-5 text-muted-foreground" />;
+      default: return <FileIcon className="h-5 w-5 text-muted-foreground" />;
     }
   };
 
