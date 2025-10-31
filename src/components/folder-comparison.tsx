@@ -12,6 +12,20 @@ type FileEntry = {
   status: FileStatus;
 };
 
+const isTextFile = (file: File) => {
+  return file.type.startsWith('text/') || file.type === 'application/json' || file.type === 'application/xml';
+}
+
+const areBuffersEqual = (buf1: ArrayBuffer, buf2: ArrayBuffer) => {
+  if (buf1.byteLength !== buf2.byteLength) return false;
+  const view1 = new Uint8Array(buf1);
+  const view2 = new Uint8Array(buf2);
+  for (let i = 0; i < view1.length; i++) {
+    if (view1[i] !== view2[i]) return false;
+  }
+  return true;
+};
+
 const FileIcon = ({ status }: { status: string }) => {
   switch (status) {
     case 'added':
@@ -100,14 +114,29 @@ export default function FolderComparison() {
         const fileA = fileMapA.get(name)!;
         const fileB = fileMapB.get(name)!;
 
-        // Always compare content for files present in both folders
-        const contentA = await fileA.text();
-        const contentB = await fileB.text();
-
-        if (contentA !== contentB) {
-          newComparison.push({ name, status: 'modified' });
+        if (fileA.size !== fileB.size) {
+            newComparison.push({ name, status: 'modified' });
+            continue;
+        }
+        
+        // Simple heuristic to treat as text or binary
+        if (isTextFile(fileA) && isTextFile(fileB)) {
+            const contentA = await fileA.text();
+            const contentB = await fileB.text();
+            if (contentA !== contentB) {
+                newComparison.push({ name, status: 'modified' });
+            } else {
+                newComparison.push({ name, status: 'unchanged' });
+            }
         } else {
-          newComparison.push({ name, status: 'unchanged' });
+            // Binary comparison
+            const bufferA = await fileA.arrayBuffer();
+            const bufferB = await fileB.arrayBuffer();
+            if (!areBuffersEqual(bufferA, bufferB)) {
+                newComparison.push({ name, status: 'modified' });
+            } else {
+                newComparison.push({ name, status: 'unchanged' });
+            }
         }
       } else if (inA) {
         newComparison.push({ name, status: 'deleted' });
