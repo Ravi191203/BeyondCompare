@@ -57,6 +57,8 @@ export default function FolderComparison() {
   const [comparison, setComparison] = useState<FileEntry[]>([]);
   const [folderAName, setFolderAName] = useState('folder-a');
   const [folderBName, setFolderBName] = useState('folder-b');
+  const [filter, setFilter] = useState<'all' | 'diff'>('all');
+
 
   const fileInputARef = useRef<HTMLInputElement>(null);
   const fileInputBRef = useRef<HTMLInputElement>(null);
@@ -117,12 +119,21 @@ export default function FolderComparison() {
     setComparison(newComparison.sort((a,b) => a.name.localeCompare(b.name)));
   };
 
+  const filteredComparison =
+    filter === 'diff'
+      ? comparison.filter((f) => f.status !== 'unchanged')
+      : comparison;
+
   return (
     <Card>
       <CardHeader>
         <CardTitle>Folder Comparison</CardTitle>
       </CardHeader>
       <CardContent>
+        <div className="flex justify-center gap-2 mb-6">
+            <Button variant={filter === 'all' ? 'default' : 'outline'} onClick={() => setFilter('all')}>All</Button>
+            <Button variant={filter === 'diff' ? 'default' : 'outline'} onClick={() => setFilter('diff')}>Diff</Button>
+        </div>
         <div className="grid md:grid-cols-2 gap-8">
           <div className="flex flex-col gap-4">
             <input
@@ -144,7 +155,7 @@ export default function FolderComparison() {
                 <CardTitle className="text-lg font-medium">{folderAName}</CardTitle>
               </CardHeader>
               <CardContent className="space-y-2 font-mono text-sm">
-                {comparison
+                {filteredComparison
                   .filter((f) => f.status !== 'added')
                   .map((file) => (
                     <FileItem key={file.name + '-a'} {...file} />
@@ -172,7 +183,7 @@ export default function FolderComparison() {
                 <CardTitle className="text-lg font-medium">{folderBName}</CardTitle>
               </CardHeader>
               <CardContent className="space-y-2 font-mono text-sm">
-                 {comparison
+                 {filteredComparison
                   .filter((f) => f.status !== 'deleted')
                   .map((file) => (
                     <FileItem key={file.name + '-b'} {...file} />
