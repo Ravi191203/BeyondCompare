@@ -21,23 +21,23 @@ type StorableFile = {
 }
 
 const fileToStorable = async (file: File): Promise<StorableFile> => {
-    const reader = new FileReader();
-    return new Promise((resolve, reject) => {
-        reader.onload = (event) => {
-            const result = event.target?.result as string;
-            // result is data:...,base64,..... - we want only the base64 part
-            const content = result.substring(result.indexOf(',') + 1);
-            resolve({
-                name: file.name,
-                content: content,
-                type: file.type,
-                lastModified: file.lastModified,
-            });
-        };
-        reader.onerror = (error) => reject(error);
-        reader.readAsDataURL(file);
-    });
-}
+  const reader = new FileReader();
+  return new Promise((resolve, reject) => {
+    reader.onload = (event) => {
+      const result = event.target?.result as string;
+      // result is data:...,base64,..... - we want only the base64 part
+      const content = result.substring(result.indexOf(',') + 1);
+      resolve({
+        name: file.name,
+        content: content,
+        type: file.type,
+        lastModified: file.lastModified,
+      });
+    };
+    reader.onerror = (error) => reject(error);
+    reader.readAsDataURL(file);
+  });
+};
 
 const storableToFile = (storable: StorableFile): File => {
     const byteString = atob(storable.content);
