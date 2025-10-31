@@ -49,26 +49,31 @@ const fileToStorable = async (file: File): Promise<StorableFile> => {
 };
 
 const storableToFile = (storable: StorableFile): File => {
+    let byteString: string;
     try {
-        const byteString = atob(storable.content);
-        const ab = new ArrayBuffer(byteString.length);
-        const ia = new Uint8Array(ab);
-        for (let i = 0; i < byteString.length; i++) {
-            ia[i] = byteString.charCodeAt(i);
-        }
-        const blob = new Blob([ab], { type: storable.type });
-        const file = new File([blob], storable.relativePath.split('/').pop() || '', { lastModified: storable.lastModified });
-        // @ts-ignore
-        file.webkitRelativePath = storable.relativePath;
-        return file;
+        byteString = atob(storable.content);
     } catch (e) {
-        // Fallback for files that might not be base64 encoded correctly from older session data
-        const blob = new Blob([storable.content], { type: storable.type });
-        const file = new File([blob], storable.relativePath.split('/').pop() || '', { lastModified: storable.lastModified });
-        // @ts-ignore
-        file.webkitRelativePath = storable.relativePath;
-        return file;
+        // This can happen if the content is not valid base64, so we treat it as raw text.
+        byteString = storable.content;
     }
+    const ab = new ArrayBuffer(byteString.length);
+    const ia = new Uint8Array(ab);
+    for (let i = 0; i < byteString.length; i++) {
+        ia[i] = byteString.charCodeAt(i);
+    }
+    const blob = new Blob([ab], { type: storable.type });
+    const file = new File([blob], storable.relativePath.split('/').pop() || '', { lastModified: storable.lastModified });
+    
+    // Since file.webkitRelativePath is read-only, we create a new object
+    // that has the webkitRelativePath property and delegates other properties to the original file.
+    const fileWithRelative = Object.create(file);
+    Object.defineProperty(fileWithRelative, 'webkitRelativePath', {
+        value: storable.relativePath,
+        writable: false,
+        enumerable: true,
+    });
+    
+    return fileWithRelative;
 }
 
 const isTextFile = (file: File) => {
@@ -263,16 +268,14 @@ const TreeView = ({ nodes, onCopy, onCompareFile, side }: { nodes: TreeNode[], o
         <div key={node.path}>
           {node.type === 'folder' ? (
             <Collapsible>
-              <CollapsibleTrigger className="w-full">
-                <div className={`flex items-center gap-2 p-1 rounded-md group ${getStatusClasses(node.status)}`}>
-                  {( {isOpen} ) => (
-                    <>
-                      {getIcon(node, isOpen)}
-                      <span className="truncate">{node.name}</span>
-                    </>
-                  )}
-                </div>
-              </CollapsibleTrigger>
+              <div className={`flex items-center gap-2 p-1 rounded-md group ${getStatusClasses(node.status)}`}>
+                <CollapsibleTrigger asChild>
+                    <button className="flex items-center gap-2 flex-1 text-left">
+                       {getIcon(node, false)}
+                       <span className="truncate">{node.name}</span>
+                    </button>
+                </CollapsibleTrigger>
+              </div>
               <CollapsibleContent className="pl-6 border-l border-dashed ml-2">
                 <TreeView nodes={node.children || []} onCopy={onCopy} onCompareFile={onCompareFile} side={side} />
               </CollapsibleContent>
