@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Upload, File as FileIcon, FilePlus, FileMinus, FileDiff, ArrowLeft, ArrowRight, Trash2, Folder as FolderIcon, FolderOpen } from 'lucide-react';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import DiffViewer from '@/components/diff-viewer';
 
 
@@ -263,16 +263,16 @@ const TreeView = ({ nodes, onCopy, onCompareFile, side }: { nodes: TreeNode[], o
         <div key={node.path}>
           {node.type === 'folder' ? (
             <Collapsible>
-              <div className={`flex items-center gap-2 p-1 rounded-md group ${getStatusClasses(node.status)}`}>
-                <CollapsibleTrigger asChild>
+              <CollapsibleTrigger className="w-full">
+                <div className={`flex items-center gap-2 p-1 rounded-md group ${getStatusClasses(node.status)}`}>
                   {( {isOpen} ) => (
-                    <button className="flex items-center gap-2 flex-1 text-left">
-                        {getIcon(node, isOpen)}
-                        <span className="truncate">{node.name}</span>
-                    </button>
+                    <>
+                      {getIcon(node, isOpen)}
+                      <span className="truncate">{node.name}</span>
+                    </>
                   )}
-                </CollapsibleTrigger>
-              </div>
+                </div>
+              </CollapsibleTrigger>
               <CollapsibleContent className="pl-6 border-l border-dashed ml-2">
                 <TreeView nodes={node.children || []} onCopy={onCopy} onCompareFile={onCompareFile} side={side} />
               </CollapsibleContent>
