@@ -33,6 +33,7 @@ const fileToStorable = async (file: File): Promise<StorableFile> => {
     return new Promise((resolve, reject) => {
         reader.onload = (event) => {
             const result = event.target?.result as string;
+            // Ensure we only get the base64 part
             const content = result.substring(result.indexOf(',') + 1);
             resolve({
                 // @ts-ignore
@@ -367,7 +368,7 @@ export default function FolderComparison({ onCompareFile }: { onCompareFile: (fi
     const saveFolders = async () => {
         try {
             if (folderA.length > 0) {
-              const storableA = await Promise.all(folderA.map(fileToStorable));
+              const storableA = await Promise.all(folderA.map(file => fileToStorable(new File([file], (file as any).webkitRelativePath || file.name, {type: file.type, lastModified: file.lastModified}))));
               sessionStorage.setItem('folderComparisonA', JSON.stringify(storableA));
               sessionStorage.setItem('folderComparisonAName', folderAName);
             } else {
@@ -375,7 +376,7 @@ export default function FolderComparison({ onCompareFile }: { onCompareFile: (fi
                 sessionStorage.removeItem('folderComparisonAName');
             }
             if (folderB.length > 0) {
-              const storableB = await Promise.all(folderB.map(fileToStorable));
+              const storableB = await Promise.all(folderB.map(file => fileToStorable(new File([file], (file as any).webkitRelativePath || file.name, {type: file.type, lastModified: file.lastModified}))));
               sessionStorage.setItem('folderComparisonB', JSON.stringify(storableB));
               sessionStorage.setItem('folderComparisonBName', folderBName);
             } else {
