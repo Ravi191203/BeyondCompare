@@ -33,8 +33,6 @@ const fileToStorable = async (file: File): Promise<StorableFile> => {
     return new Promise((resolve, reject) => {
         reader.onload = (event) => {
             const result = event.target?.result as string;
-            // result is "data:mime/type;base64,the-real-base64-string"
-            // we only want "the-real-base64-string"
             const content = result.substring(result.indexOf(',') + 1);
             resolve({
                 // @ts-ignore
@@ -50,17 +48,26 @@ const fileToStorable = async (file: File): Promise<StorableFile> => {
 };
 
 const storableToFile = (storable: StorableFile): File => {
-    const byteString = atob(storable.content);
-    const ab = new ArrayBuffer(byteString.length);
-    const ia = new Uint8Array(ab);
-    for (let i = 0; i < byteString.length; i++) {
-        ia[i] = byteString.charCodeAt(i);
+    try {
+        const byteString = atob(storable.content);
+        const ab = new ArrayBuffer(byteString.length);
+        const ia = new Uint8Array(ab);
+        for (let i = 0; i < byteString.length; i++) {
+            ia[i] = byteString.charCodeAt(i);
+        }
+        const blob = new Blob([ab], { type: storable.type });
+        const file = new File([blob], storable.relativePath.split('/').pop() || '', { lastModified: storable.lastModified });
+        // @ts-ignore
+        file.webkitRelativePath = storable.relativePath;
+        return file;
+    } catch (e) {
+        // Fallback for files that might not be base64 encoded correctly from older session data
+        const blob = new Blob([storable.content], { type: storable.type });
+        const file = new File([blob], storable.relativePath.split('/').pop() || '', { lastModified: storable.lastModified });
+        // @ts-ignore
+        file.webkitRelativePath = storable.relativePath;
+        return file;
     }
-    const blob = new Blob([ab], { type: storable.type });
-    const file = new File([blob], storable.relativePath.split('/').pop() || '', { lastModified: storable.lastModified });
-    // @ts-ignore
-    file.webkitRelativePath = storable.relativePath;
-    return file;
 }
 
 const isTextFile = (file: File) => {
@@ -159,7 +166,10 @@ const mergeTrees = (treeA: TreeNode, treeB: TreeNode): TreeNode => {
           current = found;
         }
       }
-      current.children?.push(node);
+      const existingChild = current.children?.find(c => c.path === node.path);
+      if (!existingChild) {
+        current.children?.push(node);
+      }
       current.children?.sort((a,b) => (a.type.localeCompare(b.type)) || a.name.localeCompare(b.name));
     };
 
@@ -254,10 +264,12 @@ const TreeView = ({ nodes, onCopy, onCompareFile, side }: { nodes: TreeNode[], o
             <Collapsible>
               <div className={`flex items-center gap-2 p-1 rounded-md group ${getStatusClasses(node.status)}`}>
                 <CollapsibleTrigger asChild>
+                  {( {isOpen} ) => (
                     <button className="flex items-center gap-2 flex-1 text-left">
-                        {(isOpen) => getIcon(node, isOpen)}
+                        {getIcon(node, isOpen)}
                         <span className="truncate">{node.name}</span>
                     </button>
+                  )}
                 </CollapsibleTrigger>
               </div>
               <CollapsibleContent className="pl-6 border-l border-dashed ml-2">
@@ -379,10 +391,9 @@ export default function FolderComparison({ onCompareFile }: { onCompareFile: (fi
   }, [folderA, folderB, folderAName, folderBName]);
 
   const handleFileUpload = (
-    e: ChangeEvent<HTMLInputElement>,
     setter: React.Dispatch<React.SetStateAction<File[]>>,
     nameSetter: React.Dispatch<React.SetStateAction<string>>
-  ) => {
+  ) => (e: ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (files && files.length > 0) {
       const fileArray = Array.from(files);
@@ -594,7 +605,7 @@ export default function FolderComparison({ onCompareFile }: { onCompareFile: (fi
               webkitdirectory="true"
               directory="true"
               style={{ display: 'none' }}
-              onChange={(e) => handleFileUpload(e, setFolderA, setFolderAName)}
+              onChange={handleFileUpload(setFolderA, setFolderAName)}
             />
             <Button variant="outline" onClick={() => fileInputARef.current?.click()}>
               <Upload className="mr-2 h-4 w-4" />
@@ -618,7 +629,7 @@ export default function FolderComparison({ onCompareFile }: { onCompareFile: (fi
               webkitdirectory="true"
               directory="true"
               style={{ display: 'none' }}
-              onChange={(e) => handleFileUpload(e, setFolderB, setFolderBName)}
+              onChange={handleFileUpload(setFolderB, setFolderBName)}
             />
             <Button variant="outline" onClick={() => fileInputBRef.current?.click()}>
               <Upload className="mr-2 h-4 w-4" />
